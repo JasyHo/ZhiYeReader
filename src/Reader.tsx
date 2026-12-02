@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Clock, Feather, FileText, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
@@ -86,6 +86,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
       nextAnchor.current=anchor;
       lastChapter.current=id;
       setChapter(item);
+      setDetail(current=>current?{...current,chapters:current.chapters.map(row=>row.id===id?
+        {...row,state:item.state,word_count:item.word_count,updated_at:item.updated_at,error:''}:row)}:current);
       timeStart.current=Date.now();
       setBusy(false);
       if (!item.paragraphs) setProblem('本章还没有可阅读的正文。');
@@ -108,6 +110,23 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     window.addEventListener('beforeunload',beforeExit);
     return ()=>{live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);window.removeEventListener('beforeunload',beforeExit);window.speechSynthesis?.cancel();};
   },[bookId,startId,open,persist,saveReadingTime]);
+
+  const webBook=detail?.book.source==='web';
+  useEffect(()=>{
+    if(panel!=='toc'||!webBook)return;
+    let live=true;
+    let timer:number|undefined;
+    const refresh=async()=>{
+      const ticket=lease.current;
+      try {
+        const data=await api.detail(bookId);
+        if(live&&ticket===lease.current)setDetail(data);
+      } catch { /* Keep the current catalog available if a background refresh fails. */ }
+      finally {if(live)timer=window.setTimeout(()=>void refresh(),1250);}
+    };
+    void refresh();
+    return()=>{live=false;window.clearTimeout(timer);};
+  },[bookId,panel,webBook]);
 
   useLayoutEffect(()=>{
     text.current={original,shown};
@@ -351,8 +370,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
             <TocOrderSelect value={tocOrder} change={changeTocOrder}/>
           </div>
           <div className="reader-toc">{tocRows.map(item=>
-            <button key={item.id} className={item.id===active?'selected':''} onClick={()=>{setPanel(null);void open(item.id);}}>
-              <span>{displayChinese(item.title,style.script)}</span><small>{item.read_at?'已读':item.state==='ready'?'离线':''}</small>
+            <button key={item.id} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)}>
+              <span className="reader-toc-title">{displayChinese(item.title,style.script)}{item.read_at&&<small className="toc-read">已读</small>}</span>
+              <small className="chapter-word-count" title={item.word_count===null?'下载后统计字数':'正文字数（不含空白）'}>{item.word_count===null?'—':item.word_count+'字'}</small>
+              <span className="chapter-cache" role="img" aria-label={item.state==='ready'?'已下载':'未下载'} title={item.state==='ready'?'已下载，可离线阅读':item.state==='failed'?'下载失败，点击章节重试':'未下载，打开章节时下载'}>
+                {item.state==='ready'?<CircleCheck size={16} aria-hidden="true"/>:<Circle size={16} aria-hidden="true"/>}
+              </span>
             </button>)}</div></>}
         {panel==='find'&&<>
           <form className="inline" onSubmit={event=>{event.preventDefault();void search();}}><input type="search" placeholder="输入关键词" aria-label="书内关键词" value={query} onChange={event=>setQuery(event.target.value)}/><button className="icon" aria-label="执行搜索"><Search size={17}/></button></form>

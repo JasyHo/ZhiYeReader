@@ -343,7 +343,11 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader-toc-tools select { background:var(--read-control); color:var(--read-ink); }
 .reader-toc,.results { margin-top: 9px; display: grid; }
 .reader-toc button,.results button { border-radius: 6px; background: transparent; text-align: left; padding: 7px 4px; line-height: 1.45; font-size: 13px; }
-.reader-toc button { display: flex; justify-content: space-between; gap: 3px; }
+.reader-toc button { display: grid; grid-template-columns: minmax(0,1fr) auto 16px; align-items: center; gap: 8px; }
+.reader-toc-title { min-width: 0; overflow-wrap: anywhere; }
+.reader-toc .toc-read { margin-left: 6px; font-size: 10px; }
+.chapter-word-count { font-variant-numeric: tabular-nums; font-size: 11px; }
+.chapter-cache { display: flex; align-items: center; color: var(--read-muted); }
 .reader-toc button small,.results button small { color: var(--read-muted); }
 .reader-toc button small { white-space:nowrap; }
 .results button small { display: block; margin-top: 4px; }
