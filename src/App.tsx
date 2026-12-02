@@ -1,0 +1,321 @@
+import { useEffect,useState } from 'react';
+import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Plus, Radio, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { BookPage } from './BookPage';
+import { ImportDialog } from './ImportDialog';
+import { Reader } from './Reader';
+import { OnlineSearch } from './OnlineSearch';
+import { SourceManager } from './SourceManager';
+import { ReadingTabs } from './ReadingTabs';
+import { CollectionManager } from './Collections';
+import { Cover, Empty, formatDate, formatSize, StyleControls } from './components';
+import { api, defaultStyle,errorText,sourceLabel,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
+
+type Page='shelf'|'discover'|'online'|'sources'|'downloads'|'settings';
+type Filter='all'|Book['state'];
+const navigation=[
+  {id:'shelf',label:'书架',icon:LibraryBig},
+  {id:'discover',label:'发现',icon:Compass},
+  {id:'online',label:'在线搜书',icon:Search},
+  {id:'sources',label:'书源管理',icon:Radio},
+  {id:'downloads',label:'下载与更新',icon:ArrowDownToLine},
+  {id:'settings',label:'设置',icon:Settings2}
+] as const;
+const filters=[['all','全部'],['reading','在读'],['later','待读'],['finished','已读完']] as const;
+const jobLabel={queued:'排队中',running:'下载中',paused:'已暂停',failed:'失败',done:'已保存'};
+const sampleLink='https://www.suduguu.com/157/txt.html#dir';
+
+function BookTile({book,open}:{book:Book;open:()=>void}) {
+  return <button className="book-tile" onClick={open} aria-label={'打开作品 '+book.title}>
+    <Cover book={book}/><span className="tile-name">{book.title}</span>
+    <small>{book.author||sourceLabel[book.source]}</small>
+    <small className="tile-status">{book.pinned?'已置顶 · ':''}{book.source==='web'?book.saved+' / '+book.total+' 章已离线':book.total+' 章 · 可离线阅读'}</small>
+  </button>;
+}
+
+function DownloadsPage({books,report,changed}:{books:Book[];report:(message:string)=>void;changed:()=>void}) {
+  const [jobs,setJobs]=useState<Job[]>([]);
+  const [busy,setBusy]=useState(false);
+  const [filter,setFilter]=useState<'all'|Job['state']>('all');
+  const [recent,setRecent]=useState<{id:string;title:string;count:number|string}[]>([]);
+  useEffect(()=>{
+    let live=true;
+    const load=()=>void api.jobs().then(data=>{if(live)setJobs(data);}).catch(error=>{if(live)report(errorText(error));});
+    load();
+    const interval=window.setInterval(load,550);
+    return()=>{live=false;clearInterval(interval);};
+  },[report]);
+  async function action(op:JobAction,book?:string) {
+    try {setJobs(await api.jobAction(op,book));changed();}
+    catch(error){report(errorText(error));}
+  }
+  async function updates() {
+    setBusy(true);setRecent([]);
+    for (const book of books.filter(row=>row.source==='web')) {
+      let count:number|string;
+      try {count=await api.refresh(book.id);}
+      catch(error){count=errorText(error);}
+      setRecent(previous=>[...previous,{id:book.id,title:book.title,count}]);
+    }
+    setBusy(false);changed();
+  }
+  const active=jobs.filter(job=>['queued','running'].includes(job.state)).length;
+  const done=jobs.filter(job=>job.state==='done').length;
+  const failed=jobs.filter(job=>job.state==='failed').length;
+  return <section className="content">
+    <div className="page-heading"><h1>下载与更新</h1><p>查看离线任务和网络小说的新章节。</p></div>
+    <div className="download-counters"><div><b>{active}</b>进行中</div><div><b>{done}</b>已保存</div><div><b>{failed}</b>失败</div></div>
+    <div className="section-head"><h2>下载任务</h2><div className="actions">
+      <button className="secondary" disabled={!jobs.some(item=>item.state==='queued')} onClick={()=>void action('pause')}>暂停队列</button>
+      <button className="secondary" disabled={!jobs.some(item=>item.state==='paused')} onClick={()=>void action('resume')}>继续下载</button>
+      <button className="secondary" disabled={!failed} onClick={()=>void action('retry')}>重试失败</button>
+      <button className="plain" disabled={!done} onClick={()=>void action('clear')}>清除已完成</button>
+    </div></div>
+    <div className="sub-filter"><label>状态<select value={filter} onChange={event=>setFilter(event.target.value as typeof filter)}>
+      <option value="all">全部</option>{Object.entries(jobLabel).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+    </select></label></div>
+    {!jobs.some(job=>filter==='all'||job.state===filter)&&<Empty title="没有匹配的下载任务" description="从作品目录或导入窗口选择需要离线保存的章节。"/>}
+    <div className="job-list">{jobs.filter(job=>filter==='all'||job.state===filter).map(job=><div key={job.chapter_id} className="job">
+      <Download size={17}/><div><b>{job.title}</b><small>{job.book_title}{job.error?' · '+job.error:''}</small></div><span data-state={job.state}>{jobLabel[job.state]}</span>
+    </div>)}</div>
+    <div className="section-head updates-title"><h2>连载更新</h2>
+      <button className="secondary" disabled={busy||!books.some(book=>book.source==='web')} onClick={()=>void updates()}><RefreshCw size={16}/>{busy?'正在检查…':'检查书架更新'}</button></div>
+    {recent.map(item=><div className="update-row" key={item.id}><b>{item.title}</b><span>{typeof item.count==='number'?(item.count?'新增 '+item.count+' 章':'暂无新章'):item.count}</span></div>)}
+    {recent.length===0&&<p className="muted">更新会补充目录。你可以在作品页选择新的章节下载。</p>}
+  </section>;
+}
+
+function OnlineDiscovery({open}:{open:(url:string)=>void}) {
+  const [kind,setKind]=useState<'latest'|'complete'|null>(null);
+  const [online,setOnline]=useState<OnlineBook[]>([]);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function find(next:'latest'|'complete') {
+    setBusy(true);setKind(next);setError('');setOnline([]);
+    try {setOnline(await api.discover(next));}
+    catch(problem) {setError(errorText(problem));}
+    finally {setBusy(false);}
+  }
+  return <section className="online-discovery">
+    <div className="section-head"><h2>速读谷书城</h2><div className="actions">
+      <button className={kind==='latest'?'primary':'secondary'} disabled={busy} onClick={()=>void find('latest')}>最近更新</button>
+      <button className={kind==='complete'?'primary':'secondary'} disabled={busy} onClick={()=>void find('complete')}>完本作品</button>
+    </div></div>
+    {!kind&&<p className="muted">打开一个栏目查看在线作品。</p>}
+    {busy&&<p role="status">正在读取书源…</p>}
+    {error&&<p className="error" role="alert">{error}</p>}
+    <div className="online-list">{online.map(book=><button key={book.url} onClick={()=>open(book.url)}>
+      <BookOpen size={16}/><span><b>{book.title}</b><small>{book.author||book.category||'速读谷'}</small></span><ArrowRight size={16}/>
+    </button>)}</div>
+  </section>;
+}
+
+function SettingsPage({books,report,reload,restored}:{books:Book[];report:(message:string)=>void;reload:()=>void;restored:()=>void}) {
+  const [style,setStyle]=useState(defaultStyle);
+  const [folder,setFolder]=useState('');
+  const [automatic,setAutomatic]=useState(false);
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{
+    void api.style(null).then(value=>setStyle(value.style)).catch(error=>report(errorText(error)));
+    void api.dataLocation().then(setFolder).catch(error=>report(errorText(error)));
+    void api.autoCheck().then(setAutomatic).catch(error=>report(errorText(error)));
+  },[report]);
+  function update(next:Style) {
+    setStyle(next);void api.saveStyle(null,next).catch(error=>report(errorText(error)));
+  }
+  async function backup(restore:boolean) {
+    setBusy(true);
+    try {
+      if(restore) {
+        if(await api.restore()){setStyle((await api.style(null)).style);restored();report('书库已恢复');}
+      } else if(await api.backup()) report('书库备份已保存');
+    } catch(error) {report(errorText(error));}
+    finally {setBusy(false);}
+  }
+  async function changeAuto(enabled:boolean) {
+    setAutomatic(enabled);
+    try {
+      const count=await api.setAutoCheck(enabled);
+      if (count) report('新增 '+count+' 章');
+      reload();
+    } catch(error) {report(errorText(error));}
+  }
+  const seconds=books.reduce((sum,book)=>sum+book.seconds,0);
+  const bytes=books.reduce((sum,book)=>sum+book.bytes,0);
+  return <section className="content">
+    <div className="page-heading"><h1>设置</h1><p>调整默认排版，管理本机书库。</p></div>
+    <div className="setting-columns">
+      <section className="paper-card"><h2>默认阅读样式</h2><StyleControls value={style} change={update} reset={()=>update(defaultStyle)}/></section>
+      <div className="stack">
+        <section className="paper-card"><h2>书库与备份</h2><p className="muted break">{folder}</p>
+          <div className="actions"><button className="secondary" onClick={()=>void api.openDataLocation().then(message=>{if(message)report(message);}).catch(error=>report(errorText(error)))}><Folder size={17}/>打开数据目录</button>
+          <button className="secondary" disabled={busy} onClick={()=>void backup(false)}>备份书库</button>
+          <button className="secondary" disabled={busy} onClick={()=>void backup(true)}>恢复书库</button></div>
+        </section>
+        <section className="paper-card"><h2>阅读记录</h2><div className="setting-stats"><p><HardDrive size={17}/>离线正文 <b>{formatSize(bytes)}</b></p><p><BookOpen size={17}/>累计阅读 <b>{Math.floor(seconds/60)} 分 {seconds%60} 秒</b></p><p><LibraryBig size={17}/>书架藏书 <b>{books.length} 本</b></p></div></section>
+        <section className="paper-card"><h2>连载更新</h2>
+          <label className="check"><input type="checkbox" checked={automatic} onChange={event=>void changeAuto(event.target.checked)}/>自动检查更新</label>
+          <p className="muted">开启时先检查一次，之后每 30 分钟检查。发现新章时可收到系统通知。</p></section>
+        <section className="paper-card"><h2>阅读快捷键</h2><dl className="keys">
+          <div><dt>上一章／下一章，逐屏模式下翻页</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
+          <div><dt>向下阅读一屏</dt><dd><kbd>空格</kbd></dd></div>
+          <div><dt>上下阅读一屏</dt><dd><kbd>PgUp</kbd><kbd>PgDn</kbd></dd></div>
+          <div><dt>切换正在阅读的书</dt><dd><kbd>Ctrl</kbd><kbd>Tab</kbd></dd></div>
+          <div><dt>开启或暂停自动滚动</dt><dd><kbd>A</kbd></dd></div>
+          <div><dt>全屏</dt><dd><kbd>F</kbd></dd></div>
+        </dl></section>
+      </div>
+    </div>
+  </section>;
+}
+
+export function App() {
+  const [books,setBooks]=useState<Book[]>([]);
+  const [ready,setReady]=useState(false);
+  const [page,setPage]=useState<Page>('shelf');
+  const [detail,setDetail]=useState<string|null>(null);
+  const [reading,setReading]=useState<{bookId:string;chapterId?:string}|null>(null);
+  const [tabIds,setTabIds]=useState<string[]>([]);
+  const [collections,setCollections]=useState<Collection[]>([]);
+  const [collectionId,setCollectionId]=useState('');
+  const [manageCollections,setManageCollections]=useState(false);
+  const [tabsLoaded,setTabsLoaded]=useState(false);
+  const [importUrl,setImportUrl]=useState<string|null>(null);
+  const [sourcePreview,setSourcePreview]=useState<Preview|null>(null);
+  const [query,setQuery]=useState('');
+  const [filter,setFilter]=useState<Filter>('all');
+  const [sort,setSort]=useState('recent');
+  const [list,setList]=useState(false);
+  const [tag,setTag]=useState('');
+  const [origin,setOrigin]=useState('');
+  const [message,setMessage]=useState('');
+  const [counter,setCounter]=useState(0);
+  const report=useState(()=> (text:string)=>{setMessage(text);setCounter(value=>value+1);})[0];
+  const reload=useState(()=>()=>void api.books().then(rows=>{setBooks(rows);setReady(true);}).catch(error=>{setReady(true);report(errorText(error));}))[0];
+
+  const reloadCollections=useState(()=>()=>void api.collections().then(setCollections).catch(error=>report(errorText(error))))[0];
+  useEffect(reload,[reload]);
+  useEffect(reloadCollections,[reloadCollections]);
+  const selectedCollection=collections.find(item=>item.id===collectionId);
+  useEffect(()=>{
+    void api.workspaceTabs().then(ids=>setTabIds(existing=>Array.from(new Set([...ids,...existing]))))
+      .catch(error=>report(errorText(error))).finally(()=>setTabsLoaded(true));
+  },[report]);
+  useEffect(()=>{
+    if(tabsLoaded) void api.saveWorkspaceTabs(tabIds).catch(error=>report(errorText(error)));
+  },[tabIds,tabsLoaded,report]);
+
+  function openReading(bookId:string,chapterId?:string) {
+    setTabIds(ids=>ids.includes(bookId)?ids:[...ids,bookId]);
+    setReading({bookId,chapterId});
+  }
+  function closeTab(id:string) {
+    const index=tabIds.indexOf(id);
+    setTabIds(ids=>ids.filter(item=>item!==id));
+    if(reading?.bookId!==id) return;
+    const next=tabIds[index+1]??tabIds[index-1];
+    if(next) setReading({bookId:next});
+    else setReading(null);
+    reload();
+  }
+  function restoreLibrary() {
+    reload();reloadCollections();setCollectionId('');
+    void api.workspaceTabs().then(setTabIds).catch(error=>report(errorText(error)));
+  }
+  useEffect(()=>{
+    if(!message)return;
+    const timer=window.setTimeout(()=>setMessage(''),4700);
+    return()=>clearTimeout(timer);
+  },[message,counter]);
+
+  const navigate=(next:Page)=>{setPage(next);setDetail(null);setQuery('');reload();};
+  const addSample=async()=>{
+    try {const result=await api.sample();reload();setDetail(result.id);report(result.existing?'示例小说已在书架':'已添加示例小说');}
+    catch(error){report(errorText(error));}
+  };
+  const done=(id:string,existing:boolean)=>{
+    setImportUrl(null);setSourcePreview(null);setPage('shelf');setDetail(id);reload();report(existing?'已合并到书架中的图书':'已加入书架');
+  };
+  const active=books.filter(book=>book.last_read).sort((a,b)=>(b.last_read??0)-(a.last_read??0))[0]??books[0];
+  const term=query.trim().toLocaleLowerCase();
+  const matches=books.filter(book=>!term||[book.title,book.author,book.categories].some(word=>word.toLocaleLowerCase().includes(term)));
+  const members=selectedCollection&&new Set(selectedCollection.bookIds);
+  const shelf=matches.filter(book=>(filter==='all'||book.state===filter)&&(!members||members.has(book.id)));
+  shelf.sort((a,b)=>b.pinned-a.pinned||(sort==='title'?a.title.localeCompare(b.title,'zh'):sort==='update'?b.updated-a.updated:(b.last_read??b.created)-(a.last_read??a.created)));
+  const tags=Array.from(new Set(books.map(book=>book.categories).filter(Boolean)));
+  const found=matches.filter(book=>(!tag||book.categories===tag)&&(!origin||book.source===origin));
+
+  const opened=tabIds.map(id=>({id,title:books.find(book=>book.id===id)?.title??'正在打开的图书'}));
+
+  if (reading) return <>
+    <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report}
+      tabs={opened} selectTab={openReading} closeTab={closeTab} exit={()=>{setReading(null);reload();}}/>
+    {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
+  </>;
+
+  return <div className="workspace">
+    <aside className="app-sidebar">
+      <div className="brand"><span><BookOpen size={23}/></span><div>纸页<small>桌面阅读器</small></div></div>
+      <button className="primary import-button" onClick={()=>setImportUrl('')}><Plus size={19}/>导入图书</button>
+      <nav aria-label="主导航">{navigation.map(({id,label,icon:Icon})=><button key={id} className={page===id?'active':''} onClick={()=>navigate(id)}>
+        <Icon size={19}/><span>{label}</span>{page===id&&<i/>}
+      </button>)}</nav>
+      <div className="sidebar-foot"><span className="small-dot"/><span>本机书库<small>{books.length} 本图书</small></span></div>
+    </aside>
+    <main className="main">
+      <div>
+      <header className="topbar">
+        <form className="global-search" onSubmit={event=>{event.preventDefault();setDetail(null);setPage('discover');}}>
+          <Search size={19}/><input type="search" aria-label="搜索书架" placeholder="搜索书名、作者或标签" value={query} onChange={event=>{setQuery(event.target.value);if(detail||page==='settings'||page==='downloads'){setDetail(null);setPage('discover');}}}/>
+        </form>
+        <span className="topbar-note"><span className="small-dot"/> 书籍保存在此电脑</span>
+      </header>
+      <ReadingTabs tabs={opened} select={openReading} close={closeTab}/>
+      </div>
+      <div className="screen" key={detail??page}>
+      {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report}
+        read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections}/>:
+      page==='shelf'?<section className="content shelf-page">
+        <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>{!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}</div>
+        {!term&&!selectedCollection&&<div className="continue-feature">
+          <div className="feature-info">
+            <p>{active?(active.chapter_id?'继续阅读':'最近加入'):'从这里开始'}</p>
+            <h2>{active?.title??'给故事留一页'}</h2>
+            <span>{active?(active.current_title??(active.author||sourceLabel[active.source])):'导入一本自己的书，或打开随软件附带的短篇。'}</span>
+            <div className="actions"><button className="feature-button" onClick={()=>active?openReading(active.id):void addSample()}>{active?(active.chapter_id?'继续阅读':'开始阅读'):'添加示例小说'}<ArrowRight size={18}/></button>
+              {!active&&<button className="feature-link" onClick={()=>setImportUrl('')}>导入自己的书</button>}</div>
+          </div>
+          {active?<div className="feature-cover"><Cover book={active} large/></div>:
+          <div className="feature-illustration" aria-hidden="true"><i/><i/><i/><BookOpen size={112} strokeWidth={0.65}/></div>}
+        </div>}
+        <div className="section-head shelf-controls"><div className="filters" aria-label="书架筛选">
+          {filters.map(([id,label])=><button className={filter===id?'active':''} key={id} onClick={()=>setFilter(id)}>{label}</button>)}
+        </div><label className="sort-label">排序<select aria-label="书架排序" value={sort} onChange={event=>setSort(event.target.value)}>
+          <option value="recent">最近阅读</option><option value="update">最近更新</option><option value="title">按书名</option></select></label></div>
+        <div className="shelf-collections"><label>书单<select aria-label="按书单筛选" value={selectedCollection?.id??''} onChange={event=>setCollectionId(event.target.value)}>
+          <option value="">所有图书</option>{collections.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label><button className="plain" onClick={()=>setManageCollections(true)}>管理书单</button></div>
+        {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)}/>)}</div>:
+          <Empty title={ready?(selectedCollection?'这个书单里没有符合条件的书':term?'没有匹配的书':'这里还没有图书'):'正在打开书库'}
+            description={selectedCollection?'从作品页把图书加入这个书单。':term?'换一个书名、作者或标签试试。':'导入之后，书会显示在这里。'} action={!term&&!selectedCollection?<button className="secondary" onClick={()=>setImportUrl('')}><Plus size={17}/>导入图书</button>:undefined}/>}
+      </section>:page==='discover'?<section className="content">
+        <div className="page-heading"><h1>发现</h1><p>浏览已收录的图书，或从网页导入新作品。</p></div>
+        <div className="discover-box"><Compass size={29}/><div><h2>从网页导入</h2><p>支持速读谷作品、章节、TXT 下载页面，以及具有静态目录的常见小说站。</p></div>
+          <button className="primary" onClick={()=>setImportUrl(sampleLink)}>试用速读谷链接<ArrowRight size={17}/></button></div>
+        {!term&&<OnlineDiscovery open={setImportUrl}/>}
+        <div className="section-head"><h2>{term?'搜索结果':'已收录图书'}</h2><div className="actions">
+          <select aria-label="按分类筛选" value={tag} onChange={event=>setTag(event.target.value)}><option value="">所有分类</option>{tags.map(value=><option key={value}>{value}</option>)}</select>
+          <select aria-label="按来源筛选" value={origin} onChange={event=>setOrigin(event.target.value)}><option value="">所有来源</option>{Object.entries(sourceLabel).map(([key,label])=><option value={key} key={key}>{label}</option>)}</select>
+        </div></div>
+        {found.length?<div className="discover-list">{found.map(book=><button key={book.id} onClick={()=>setDetail(book.id)}><Cover book={book}/><div><strong>{book.title}</strong><small>{book.author||sourceLabel[book.source]}</small><span>{book.categories||sourceLabel[book.source]}</span></div><small>收录于 {formatDate(book.created)}</small></button>)}</div>:<Empty title="暂未找到符合条件的书" description="修改筛选条件，或导入一本图书。"/>}
+      </section>:page==='online'?<OnlineSearch preview={setSourcePreview} manage={()=>navigate('sources')}/>:
+      page==='sources'?<SourceManager report={report}/>:
+      page==='downloads'?<DownloadsPage books={books} report={report} changed={reload}/>:
+      <SettingsPage books={books} report={report} reload={reload} restored={restoreLibrary}/>}
+      </div>
+    </main>
+    {manageCollections&&<CollectionManager items={collections} changed={setCollections} close={()=>setManageCollections(false)}/>}
+    {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done}
+      batchDone={()=>{setPage('shelf');setDetail(null);setCollectionId('');setFilter('all');setQuery('');reload();}}/>}
+    {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
+  </div>;
+}

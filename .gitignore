@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+test-results/
+*.sqlite*
+.local-tools/
+.env
+.env.*
+!.env.example
+*.log
+*.zip
+*.7z
+*.bak

@@ -1,0 +1,372 @@
+const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
+const { normalize } = require('./text.cjs');
+const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
+
+const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', mode: 'scroll', script: 'original', scrollSpeed: 32 });
+const themes = ['paper', 'white', 'green', 'night'];
+const fonts = ['song', 'hei', 'kai', 'system'];
+const tabs = {
+  books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
+  chapters: ['id','book_id','origin','ordinal','title','url','body','state','error'],
+  editions: ['book_id','url','label'],
+  progress: ['book_id','chapter_id','paragraph','offset','percent','updated'],
+  settings: ['key','value'],
+  marks: ['id','book_id','chapter_id','paragraph','quote','note','created'],
+  jobs: ['chapter_id','state','error'],
+  reading: ['book_id','seconds'],
+  chapter_reads: ['chapter_id','read_at'],
+  collections: ['id','name','name_key'],
+  collection_books: ['collection_id','book_id']
+};
+
+function validStyle(value = {}) {
+  const result = { ...defaults };
+  if (themes.includes(value.theme)) result.theme = value.theme;
+  if (fonts.includes(value.font)) result.font = value.font;
+  if (value.mode === 'page') result.mode = 'page';
+  if (['simplified','traditional'].includes(value.script)) result.script = value.script;
+  if (typeof value.indent === 'boolean') result.indent = value.indent;
+  for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120]]) {
+    if (Number.isFinite(value[key])) result[key] = Math.max(min, Math.min(max, value[key]));
+  }
+  return result;
+}
+
+class Library {
+  constructor(path) {
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY NOT NULL, origin TEXT NOT NULL UNIQUE, title TEXT NOT NULL, author TEXT NOT NULL, categories TEXT NOT NULL, description TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, state TEXT NOT NULL DEFAULT \'reading\', pinned INTEGER NOT NULL DEFAULT 0);' +
+      'CREATE TABLE IF NOT EXISTS chapters(id TEXT PRIMARY KEY NOT NULL, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, origin TEXT NOT NULL, ordinal INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, body TEXT, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT \'\', UNIQUE(book_id, origin));' +
+      'CREATE INDEX IF NOT EXISTS chapter_order ON chapters(book_id, ordinal);' +
+      'CREATE TABLE IF NOT EXISTS editions(book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, url TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(book_id,url));' +
+      'CREATE TABLE IF NOT EXISTS progress(book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE, paragraph INTEGER NOT NULL, offset INTEGER NOT NULL, percent REAL NOT NULL, updated INTEGER NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY NOT NULL,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,paragraph INTEGER NOT NULL,quote TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS jobs(chapter_id TEXT PRIMARY KEY NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT \'\');' +
+      'CREATE TABLE IF NOT EXISTS reading(book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,seconds INTEGER NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS chapter_reads(chapter_id TEXT PRIMARY KEY NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,read_at INTEGER NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS collections(id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE);' +
+      'CREATE TABLE IF NOT EXISTS collection_books(collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,PRIMARY KEY(collection_id,book_id));' +
+      'CREATE INDEX IF NOT EXISTS collection_book_lookup ON collection_books(book_id);' +
+      "UPDATE jobs SET state='paused' WHERE state='running';"
+    );
+  }
+
+  get(sql, ...args) { return this.db.prepare(sql).get(...args); }
+  all(sql, ...args) { return this.db.prepare(sql).all(...args); }
+  run(sql, ...args) { return this.db.prepare(sql).run(...args); }
+
+  transaction(fn) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const output = fn();
+      this.db.exec('COMMIT');
+      return output;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  add(manifest) {
+    return this.transaction(() => {
+      const existing = this.get('SELECT id FROM books WHERE origin=?', manifest.key);
+      const id = existing?.id || randomUUID();
+      const now = Date.now();
+      if (!existing) this.run('INSERT INTO books VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, manifest.key, manifest.title, manifest.author, manifest.categories, manifest.description,
+        manifest.source, manifest.url, now, now, 'reading', 0);
+      const sourceKey='source-for-book:'+id;
+      if(manifest.sourceId&&!this.getSetting(sourceKey,null))this.putSetting(sourceKey,manifest.sourceId);
+      const changed = this.addChapters(id, manifest.chapters);
+      if (changed) this.run('UPDATE books SET updated=? WHERE id=?', now, id);
+      return { id, added: changed, existing: Boolean(existing) };
+    });
+  }
+
+  addChapters(book, chapters) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO chapters(id,book_id,origin,ordinal,title,url,body,state) VALUES(?,?,?,?,?,?,?,?)');
+    const reorder = this.db.prepare('UPDATE chapters SET ordinal=?,title=? WHERE book_id=? AND origin=?');
+    const current = new Set(chapters.map(chapter => chapter.key));
+    const removed = this.all('SELECT origin,title FROM chapters WHERE book_id=? ORDER BY ordinal',book).filter(chapter=>!current.has(chapter.origin));
+    let changed = 0;
+    chapters.forEach((chapter, index) => {
+      const body = chapter.paragraphs ? JSON.stringify(chapter.paragraphs) : null;
+      changed += Number(insert.run(randomUUID(), book, chapter.key, index, chapter.title, chapter.url || '', body, body ? 'ready' : 'available').changes);
+      reorder.run(index, chapter.title, book, chapter.key);
+    });
+    removed.forEach((chapter,index)=>reorder.run(chapters.length+index,chapter.title,book,chapter.origin));
+    return changed;
+  }
+
+  books() {
+    return this.all("SELECT b.*, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
+  }
+
+  detail(id) {
+    const book = this.books().find(item => item.id === id);
+    if (!book) throw new Error('书架里没有这本书。');
+    return {
+      book,
+      chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
+      position: this.get('SELECT * FROM progress WHERE book_id=?', id) || null,
+      editions: this.all('SELECT url,label FROM editions WHERE book_id=?', id)
+    };
+  }
+
+  chapter(id) {
+    const row = this.get('SELECT * FROM chapters WHERE id=?', id);
+    if (!row) throw new Error('这个章节已不存在。');
+    return { id: row.id, title: row.title, paragraphs: row.body ? JSON.parse(row.body) : null, state: row.state };
+  }
+
+  setBody(id, paragraphs) {
+    this.run("UPDATE chapters SET body=?,state='ready',error='' WHERE id=?", JSON.stringify(paragraphs), id);
+  }
+
+  refresh(id, catalog) {
+    return this.transaction(() => {
+      const book = this.get('SELECT * FROM books WHERE id=?', id);
+      if (!book || book.origin !== catalog.key) throw new Error('书源地址与书架条目不一致。');
+      const added = this.addChapters(id, catalog.chapters);
+      if (added) this.run('UPDATE books SET updated=? WHERE id=?', Date.now(), id);
+      return added;
+    });
+  }
+
+  addEdition(bookId, catalog) {
+    return this.transaction(() => {
+      const book = this.get('SELECT * FROM books WHERE id=?', bookId);
+      if (!book || book.source !== 'web') throw new Error('这本书未关联网络书源。');
+      if (normalize(book.title) !== normalize(catalog.title)) throw new Error('另一个链接的书名不同，请检查是否为同一本书。');
+      if (book.url !== catalog.url) this.run('INSERT OR REPLACE INTO editions VALUES(?,?,?)', bookId, catalog.url, new URL(catalog.url).hostname);
+      return this.detail(bookId);
+    });
+  }
+
+  switchEdition(bookId, catalog) {
+    return this.transaction(() => {
+      const book = this.get('SELECT * FROM books WHERE id=?', bookId);
+      if (!book || !this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?', bookId, catalog.url)) {
+        throw new Error('请先添加并验证备用书源。');
+      }
+      if (this.get("SELECT 1 FROM jobs j JOIN chapters c ON c.id=j.chapter_id WHERE c.book_id=? AND j.state IN ('queued','running')", bookId)) {
+        throw new Error('请先暂停这本书的下载任务。');
+      }
+      if (this.get('SELECT 1 FROM books WHERE origin=? AND id<>?', catalog.key, bookId)) throw new Error('该版本已作为另一册加入书架。');
+      const old = this.all('SELECT c.id,c.title,c.body,EXISTS(SELECT 1 FROM chapter_reads r WHERE r.chapter_id=c.id) OR EXISTS(SELECT 1 FROM marks m WHERE m.chapter_id=c.id) AS marked FROM chapters c WHERE c.book_id=?', bookId);
+      const match = new Map();
+      old.forEach(chapter => {
+        const key = normalize(chapter.title);
+        match.set(key, match.has(key) ? null : chapter);
+      });
+      const frequency = new Map();
+      catalog.chapters.forEach(chapter=>{ const key=normalize(chapter.title); frequency.set(key,(frequency.get(key)||0)+1); });
+      const matches = catalog.chapters.map(chapter => {
+        const key = normalize(chapter.title);
+        return frequency.get(key) === 1 ? match.get(key) : null;
+      });
+      const progress = this.get('SELECT chapter_id FROM progress WHERE book_id=?', bookId);
+      const localChapters = new Set(old.filter(chapter => chapter.body||chapter.marked).map(chapter => chapter.id));
+      matches.filter(Boolean).forEach(chapter => localChapters.delete(chapter.id));
+      if ((progress && !matches.some(chapter => chapter?.id === progress.chapter_id)) || localChapters.size) {
+        throw new Error('新目录无法匹配当前进度、已读、书签或部分已下载章节。可把新版本单独加入书架。');
+      }
+      if (!matches.some(Boolean)) throw new Error('两个目录没有可靠的同名章节。');
+      const kept = new Set(matches.filter(Boolean).map(chapter => chapter.id));
+      old.filter(chapter => !kept.has(chapter.id)).forEach(chapter => this.run('DELETE FROM chapters WHERE id=?', chapter.id));
+      catalog.chapters.forEach((chapter, index) => {
+        const previous = matches[index];
+        if (previous) this.run('UPDATE chapters SET origin=?,ordinal=?,title=?,url=? WHERE id=?',
+          chapter.key, index, chapter.title, chapter.url, previous.id);
+      });
+      this.addChapters(bookId, catalog.chapters);
+      this.run('UPDATE books SET origin=?,url=?,updated=? WHERE id=?', catalog.key, catalog.url, Date.now(), bookId);
+      const sourceKey='source-for-book:'+bookId;
+      if(catalog.sourceId)this.putSetting(sourceKey,catalog.sourceId);
+      else this.run('DELETE FROM settings WHERE key=?',sourceKey);
+      this.run('DELETE FROM editions WHERE book_id=? AND url=?', bookId, catalog.url);
+      this.run('INSERT OR REPLACE INTO editions VALUES(?,?,?)', bookId, book.url, new URL(book.url).hostname);
+      return this.detail(bookId);
+    });
+  }
+
+  updateBook(id, fields) {
+    const book = this.detail(id).book;
+    const title = String(fields.title ?? book.title).trim().slice(0,160);
+    if (!title) throw new Error('书名不能为空。');
+    const state = ['reading','later','finished'].includes(fields.state) ? fields.state : book.state;
+    this.run('UPDATE books SET title=?,author=?,categories=?,state=?,pinned=? WHERE id=?', title,
+      String(fields.author ?? book.author).trim().slice(0,120),
+      String(fields.categories ?? book.categories).trim().slice(0,120), state,
+      fields.pinned === undefined ? book.pinned : Number(Boolean(fields.pinned)), id);
+    return this.detail(id);
+  }
+
+  collections() {
+    const lists=this.all('SELECT id,name FROM collections').map(item=>({...item,bookIds:[]}));
+    const byId=new Map(lists.map(item=>[item.id,item]));
+    for(const row of this.all('SELECT collection_id,book_id FROM collection_books')) byId.get(row.collection_id).bookIds.push(row.book_id);
+    return lists.sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true}));
+  }
+
+  saveCollection(id, name) {
+    const label=typeof name==='string'?name.trim().replace(/\s+/gu,' '):'';
+    if(!label||label.length>40) throw new Error('书单名称需要 1 到 40 个字符。');
+    const key=label.normalize('NFKC').toLocaleLowerCase('zh-CN');
+    const existing=this.get('SELECT id FROM collections WHERE name_key=?',key);
+    if(existing && existing.id!==id) throw new Error('已存在同名书单。');
+    if(id) {
+      const result=this.run('UPDATE collections SET name=?,name_key=? WHERE id=?',label,key,id);
+      if(!result.changes) throw new Error('该书单已不存在。');
+    } else this.run('INSERT INTO collections VALUES(?,?,?)',randomUUID(),label,key);
+    return this.collections();
+  }
+
+  deleteCollection(id) {
+    this.run('DELETE FROM collections WHERE id=?',id);
+    return this.collections();
+  }
+
+  setBookCollections(book, ids) {
+    if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string')) throw new Error('请选择有效书单。');
+    return this.transaction(()=>{
+      if(!this.get('SELECT id FROM books WHERE id=?',book)) throw new Error('这本书已不存在。');
+      const check=this.db.prepare('SELECT id FROM collections WHERE id=?');
+      const unique=new Set(ids);
+      for(const id of unique) if(!check.get(id)) throw new Error('部分书单已不存在，请重新选择。');
+      this.run('DELETE FROM collection_books WHERE book_id=?',book);
+      const insert=this.db.prepare('INSERT INTO collection_books VALUES(?,?)');
+      for(const id of unique) insert.run(id,book);
+      return this.collections();
+    });
+  }
+
+  setRead(book, chapter, isRead) {
+    if (!this.get('SELECT id FROM chapters WHERE book_id=? AND id=?', book, chapter)) throw new Error('这个章节已不存在。');
+    if (!isRead) {
+      this.run('DELETE FROM chapter_reads WHERE chapter_id=?', chapter);
+      return null;
+    }
+    this.run('INSERT OR IGNORE INTO chapter_reads VALUES(?,?)', chapter, Date.now());
+    return this.get('SELECT read_at FROM chapter_reads WHERE chapter_id=?', chapter).read_at;
+  }
+
+  workspaceTabs(ids = this.getSetting('reading-tabs',[])) {
+    if (!Array.isArray(ids)) return [];
+    const exists=this.db.prepare('SELECT id FROM books WHERE id=?');
+    return Array.from(new Set(ids)).filter(id=>typeof id==='string' && exists.get(id));
+  }
+
+  saveProgress(book, chapter, anchor) {
+    const row = this.get('SELECT body FROM chapters WHERE id=? AND book_id=?', chapter, book);
+    if (!row?.body) return;
+    const body = JSON.parse(row.body);
+    const paragraph = Math.min(body.length - 1, Math.max(0, Math.floor(Number(anchor.paragraph) || 0)));
+    const offset = Math.min(body[paragraph].length, Math.max(0, Math.floor(Number(anchor.offset) || 0)));
+    const percent = Math.min(100, Math.max(0, Number(anchor.percent) || 0));
+    this.run('INSERT OR REPLACE INTO progress VALUES(?,?,?,?,?,?)', book, chapter, paragraph, offset, percent, Date.now());
+  }
+
+  getStyle(id) {
+    const global = validStyle(this.getSetting('reader', defaults));
+    const own = id ? this.getSetting('reader:' + id, null) : null;
+    return { style: own ? validStyle(own) : global, own: Boolean(own) };
+  }
+
+  putStyle(id, style) {
+    const key = id ? 'reader:' + id : 'reader';
+    if (!style) this.run('DELETE FROM settings WHERE key=?', key);
+    else this.putSetting(key, validStyle(style));
+    return this.getStyle(id);
+  }
+
+  getSetting(key, fallback) {
+    const row = this.get('SELECT value FROM settings WHERE key=?', key);
+    return row ? JSON.parse(row.value) : fallback;
+  }
+
+  putSetting(key, value) { this.run('INSERT OR REPLACE INTO settings VALUES(?,?)', key, JSON.stringify(value)); }
+
+  find(book, term) {
+    const needle = String(term).trim().slice(0,100).toLocaleLowerCase();
+    if (!needle) return [];
+    const simplifiedNeedle=displayChinese(needle,'simplified');
+    const variants = new Set([needle,simplifiedNeedle,displayChinese(needle,'traditional')]);
+    const results = [];
+    for (const item of this.all('SELECT id,title,body FROM chapters WHERE book_id=? AND body IS NOT NULL ORDER BY ordinal', book)) {
+      const body = JSON.parse(item.body);
+      for (let paragraph = 0; paragraph < body.length && results.length < 100; paragraph++) {
+        const line = body[paragraph];
+        const folded=line.toLocaleLowerCase();
+        const matches=Array.from(variants,variant=>folded.indexOf(variant)).filter(offset=>offset>=0);
+        if (!matches.length && /\p{Script=Han}/u.test(folded)) {
+          const simplifiedLine=displayChinese(folded,'simplified');
+          const index=simplifiedLine.indexOf(simplifiedNeedle);
+          if (index>=0) matches.push(mapOffset(index,simplifiedLine,line));
+        }
+        if (matches.length) {
+          const offset=Math.min(...matches);
+          results.push({ chapterId: item.id, title: item.title, paragraph, offset, text: line.slice(Math.max(0,offset-14),offset+needle.length+45) });
+        }
+      }
+      if (results.length === 100) break;
+    }
+    return results;
+  }
+
+  marks(book) {
+    return this.all('SELECT m.*,c.title FROM marks m JOIN chapters c ON c.id=m.chapter_id WHERE m.book_id=? ORDER BY m.created DESC', book);
+  }
+
+  addMark(book, chapter, paragraph, note) {
+    const row = this.get('SELECT body FROM chapters WHERE id=? AND book_id=?', chapter, book);
+    const body = row?.body && JSON.parse(row.body);
+    if (!body?.[paragraph]) throw new Error('请在可读正文中添加书签。');
+    this.run('INSERT INTO marks VALUES(?,?,?,?,?,?,?)', randomUUID(), book, chapter, paragraph, body[paragraph].slice(0,180), String(note || '').slice(0,1000), Date.now());
+    return this.marks(book);
+  }
+
+  clearDownloads(book) {
+    return this.transaction(() => {
+      if (this.get("SELECT 1 FROM jobs j JOIN chapters c ON c.id=j.chapter_id WHERE c.book_id=? AND j.state IN ('queued','running')", book)) {
+        throw new Error('请先暂停这本书的下载任务。');
+      }
+      this.run('DELETE FROM jobs WHERE chapter_id IN (SELECT id FROM chapters WHERE book_id=?)', book);
+      return Number(this.run("UPDATE chapters SET body=NULL,state='available',error='' WHERE book_id=? AND url<>'' AND body IS NOT NULL", book).changes);
+    });
+  }
+
+  backup() {
+    const tables = {};
+    for (const name of Object.keys(tabs)) tables[name] = this.all('SELECT * FROM ' + name);
+    return { format: 'zhiye-library', version: 3, tables };
+  }
+
+  restore(backup) {
+    if (backup?.format !== 'zhiye-library' || ![1,2,3].includes(backup.version) || !backup.tables) throw new Error('这不是有效的纸页备份。');
+    return this.transaction(() => {
+      for (const name of Object.keys(tabs).reverse()) this.run('DELETE FROM ' + name);
+      for (const [name,columns] of Object.entries(tabs)) {
+        const introduced={chapter_reads:2,collections:3,collection_books:3};
+        const rows = backup.version < (introduced[name] ?? 1) ? [] : backup.tables[name];
+        if (!Array.isArray(rows)) throw new Error('备份缺少 ' + name + ' 数据。');
+        const statement = this.db.prepare('INSERT INTO ' + name + '(' + columns.join(',') + ') VALUES(' + columns.map(() => '?').join(',') + ')');
+        for (const row of rows) {
+          if (name === 'chapters' && row.body !== null &&
+              !JSON.parse(row.body).every(line => typeof line === 'string')) throw new Error('备份中的正文格式无效。');
+          if (name === 'settings') JSON.parse(row.value);
+          const values = columns.map(column => row[column]);
+          if (name === 'jobs' && ['running','queued'].includes(row.state)) values[1] = 'paused';
+          statement.run(...values);
+        }
+      }
+    });
+  }
+
+  close() { this.db.close(); }
+}
+module.exports = { Library, defaults, validStyle };

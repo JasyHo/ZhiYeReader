@@ -1,0 +1,268 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdirSync, mkdtempSync, rmSync,writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { decodeText, splitText, parseTxt } = require('../desktop/text.cjs');
+const { Library, validStyle } = require('../desktop/store.cjs');
+const { createFetcher, getCatalog, fetchChapter, localAddress, inputUrl } = require('../desktop/sources.cjs');
+const { Downloads } = require('../desktop/downloads.cjs');
+const { parseEpub, makeEpub } = require('../desktop/epub.cjs');
+const { novelFixture } = require('./fixture.cjs');
+const { sampleBook } = require('../desktop/sample.cjs');
+const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
+const { readBook,booksInFolder } = require('../desktop/local-import.cjs');
+
+function testDatabase(t) {
+  const folder=mkdtempSync(join(tmpdir(),'zhiye-core-'));
+  const path=join(folder,'library.sqlite');
+  const database=new Library(path);
+  t.after(()=>{database.close();rmSync(folder,{recursive:true,force:true});});
+  return {database,path};
+}
+
+async function idle(queue) {
+  for(let i=0;i<300;i++) {
+    if(!queue.running&&!queue.active.size) return;
+    await new Promise(resolve=>setTimeout(resolve,15));
+  }
+  throw new Error('下载队列未完成');
+}
+
+test('TXT：UTF-8 BOM、UTF-16、GB18030、序章、中文编号和无标题正文',()=>{
+  assert.equal(decodeText(Buffer.from([0xd6,0xd0,0xce,0xc4])),'中文');
+  assert.equal(decodeText(Buffer.concat([Buffer.from([255,254]),Buffer.from('中文','utf16le')])),'中文');
+  const text='\ufeff序章\r\n 雨停了。\r\n第一章 来信\r\n这一句提到第3章而非标题。\r\n第12章 城门\r\n夜色正浓。';
+  assert.deepEqual(parseTxt(Buffer.from(text),'夜话').chapters.map(row=>row.title),['序章','第一章 来信','第12章 城门']);
+  assert.deepEqual(splitText('独立正文。\n\n第二段。'),[{title:'正文',paragraphs:['独立正文。','第二段。']}]);
+  assert.throws(()=>parseTxt(Buffer.from('\n '),'空白'),/没有可读内容/u);
+});
+
+test('书架：重复导入、状态和置顶、位置持久化、全局与单书设置隔离',t=>{
+  const {database,path}=testDatabase(t);
+  const result=database.add(sampleBook());
+  assert.equal(database.add(sampleBook()).id,result.id);
+  const {chapters}=database.updateBook(result.id,{title:'新书名',author:'作者',categories:'悬疑',pinned:1,state:'later'});
+  assert.equal(database.books()[0].saved,3);
+  assert.equal(database.books()[0].state,'later');
+  database.putStyle(null,{theme:'night',size:26});
+  database.putStyle(result.id,{theme:'green',font:'kai',gap:1.2});
+  database.saveProgress(result.id,chapters[0].id,{paragraph:6,offset:8,percent:42});
+  const reopened=new Library(path);
+  try {
+    assert.equal(reopened.detail(result.id).position.paragraph,6);
+    assert.equal(reopened.detail(result.id).position.offset,8);
+    assert.equal(reopened.getStyle(null).style.size,26);
+    assert.equal(reopened.getStyle(result.id).style.gap,1.2);
+    assert.equal(database.putStyle(result.id,null).style.theme,'night');
+    assert.equal(validStyle({size:999,gap:-1,line:0,width:0}).size,36);
+  } finally {reopened.close();}
+});
+
+test('检索、书签和备份：短中文关键词、笔记和恢复失败回滚',t=>{
+  const {database}=testDatabase(t);
+  const {id}=database.add(sampleBook());
+  const item=database.detail(id).chapters[0];
+  assert.ok(database.find(id,'钥匙').length>0);
+  assert.equal(database.find(id,'不存在的文本').length,0);
+  const marks=database.addMark(id,item.id,4,'保留这段');
+  assert.equal(marks[0].note,'保留这段');
+  const backup=database.backup();
+  assert.throws(()=>database.restore({format:'zhiye-library',version:1,tables:{books:[]}}),/备份缺少/u);
+  assert.equal(database.books().length,1);
+  database.run('DELETE FROM books WHERE id=?',id);
+  database.restore(backup);
+  assert.equal(database.marks(id)[0].paragraph,4);
+  assert.equal(database.books()[0].total,3);
+});
+
+test('简繁显示、跨字形搜索和 UTF-16 段内位置映射',t=>{
+  const {database}=testDatabase(t);
+  const {id}=database.add(parseTxt(Buffer.from('第一章 書房\n她的頭髮映在燈下，鑰匙安靜地躺在桌上。'),'手稿'));
+  assert.equal(displayChinese('鑰匙與頭髮','simplified'),'钥匙与头发');
+  assert.equal(displayChinese('钥匙与头发','traditional'),'鑰匙與頭髮');
+  assert.equal(mapOffset(3,'𠀀甲乙','甲甲乙'),2);
+  assert.equal(database.find(id,'发')[0].offset,3);
+  assert.equal(database.find(id,'钥匙').length,1);
+  assert.match(database.chapter(database.detail(id).chapters[0].id).paragraphs[0],/鑰匙/u);
+});
+
+test('1.0 数据和备份兼容，章节已读和阅读标签可独立保存恢复',t=>{
+  const {database,path}=testDatabase(t);
+  const first=database.add(sampleBook()).id;
+  const second=database.add(parseTxt(Buffer.from('正文资料。'),'另一册')).id;
+  const chapter=database.detail(first).chapters[1].id;
+  database.saveProgress(first,chapter,{paragraph:2,offset:3,percent:31});
+  const old=database.backup();
+  old.version=1;
+  delete old.tables.chapter_reads;
+  database.db.exec('DROP TABLE chapter_reads');
+  const upgraded=new Library(path);
+  try {
+    assert.equal(upgraded.detail(first).position.paragraph,2);
+    assert.equal(upgraded.detail(first).book.read_count,0);
+    assert.equal(upgraded.detail(first).chapters[1].read_at,null);
+    assert.ok(upgraded.setRead(first,chapter,true)>0);
+    assert.throws(()=>upgraded.setRead(second,chapter,true),/已不存在/u);
+    assert.equal(upgraded.detail(first).book.read_count,1);
+    assert.equal(upgraded.detail(first).chapters[0].read_at,null);
+    assert.deepEqual(upgraded.workspaceTabs([first,second,first,'unknown']),[first,second]);
+    upgraded.putSetting('reading-tabs',[second,first]);
+    const backup=upgraded.backup();
+    assert.equal(backup.version,3);
+    upgraded.setRead(first,chapter,false);
+    assert.equal(upgraded.detail(first).book.read_count,0);
+    upgraded.restore(backup);
+    assert.deepEqual(upgraded.workspaceTabs(),[second,first]);
+    assert.equal(upgraded.detail(first).book.read_count,1);
+    upgraded.restore(old);
+    assert.equal(upgraded.detail(first).book.read_count,0);
+    assert.equal(upgraded.detail(first).position.offset,3);
+    assert.deepEqual(upgraded.workspaceTabs(),[]);
+  } finally { upgraded.close(); }
+});
+
+test('书单：一本书加入多个书单、重命名、删除保留书籍、备份兼容',t=>{
+  const {database}=testDatabase(t);
+  const {id}=database.add(sampleBook());
+  const first=database.saveCollection(null,'  通勤   书架 ').find(item=>item.name==='通勤 书架');
+  const second=database.saveCollection(null,'Ａ').find(item=>item.name==='Ａ');
+  assert.throws(()=>database.saveCollection(null,'a'),/同名/u);
+  database.setBookCollections(id,[first.id,second.id,second.id]);
+  assert.deepEqual(database.collections().map(item=>item.bookIds),[[id],[id]]);
+  assert.throws(()=>database.setBookCollections(id,['unknown']),/不存在/u);
+  database.saveCollection(second.id,'假日');
+  const backup=database.backup();
+  database.deleteCollection(first.id);
+  assert.equal(database.detail(id).book.title,'雨停之前');
+  assert.equal(database.collections().length,1);
+  database.restore(backup);
+  assert.equal(database.collections().length,2);
+  assert.ok(database.collections().some(item=>item.name==='假日'&&item.bookIds[0]===id));
+  const legacy=structuredClone(backup);
+  legacy.version=2;
+  delete legacy.tables.collections;
+  delete legacy.tables.collection_books;
+  database.restore(legacy);
+  assert.deepEqual(database.collections(),[]);
+  assert.equal(database.detail(id).book.title,'雨停之前');
+  assert.equal(database.getStyle(id).style.scrollSpeed,32);
+  assert.equal(validStyle({scrollSpeed:999}).scrollSpeed,120);
+});
+
+test('本地批量导入：仅选 TXT/EPUB，逐本解析、识别重复内容与损坏文件',async t=>{
+  const {database,path}=testDatabase(t);
+  const folder=join(path,'..','批量导入');
+  mkdirSync(folder);
+  mkdirSync(join(folder,'文件夹.txt'));
+  writeFileSync(join(folder,'01 短篇.TXT'),'第一章 远处\n故事随雨落下。');
+  writeFileSync(join(folder,'02 重复.txt'),'第一章 远处\n故事随雨落下。');
+  writeFileSync(join(folder,'03 损坏.epub'),'invalid zip');
+  writeFileSync(join(folder,'备注.md'),'目录');
+  const files=await booksInFolder(folder);
+  assert.equal(files.length,3);
+  assert.equal(database.add(await readBook(files[0])).existing,false);
+  assert.equal(database.add(await readBook(files[1])).existing,true);
+  await assert.rejects(readBook(files[2]),/EPUB 文件损坏或格式无效/u);
+  assert.equal(database.books().length,1);
+});
+
+test('EPUB：生成有效容器、目录与正文，重新导入保留顺序和转义字符',()=>{
+  const book={title:'书 & <册>',author:'甲'};
+  const chapters=[{title:'第一章',paragraphs:['你好，<世界> & 读者。']},{title:'第二章',paragraphs:['下一页。']}];
+  const data=makeEpub(book,chapters);
+  assert.equal(Buffer.from(data).subarray(30,38).toString(),'mimetype');
+  const imported=parseEpub(data,'文件');
+  assert.equal(imported.title,book.title);
+  assert.equal(imported.author,book.author);
+  assert.deepEqual(imported.chapters.map(({title,paragraphs})=>({title,paragraphs})),chapters);
+});
+
+test('链接校验：拒绝本机地址、私网与嵌入账号',async()=>{
+  assert.equal(localAddress('127.0.0.1'),true);
+  assert.equal(localAddress('192.168.1.3'),true);
+  assert.equal(localAddress('::ffff:127.0.0.1'),true);
+  assert.equal(localAddress('2606:4700::1111'),false);
+  assert.throws(()=>inputUrl('file:///test'),/http/u);
+  assert.throws(()=>inputUrl('https://a:b@example.com/'),/账号/u);
+  await assert.rejects(createFetcher()('http://127.0.0.1:20'),/公开/u);
+});
+
+test('网络目录：分页逐章合并、正文去广告、按顺序保存并复用已缓存正文',async t=>{
+  const {database}=testDatabase(t);
+  const fixture=novelFixture();
+  const origin=await fixture.start();
+  t.after(()=>fixture.stop());
+  const fetchHtml=createFetcher({localOrigin:origin});
+  const catalog=await getCatalog(origin+'/novel',fetchHtml);
+  const {id}=database.add(catalog);
+  const {chapters}=database.detail(id);
+  assert.equal(chapters.length,3);
+  const result=await fetchChapter(chapters[0].url,fetchHtml);
+  assert.equal(result.paragraphs.length,50);
+  assert.match(result.paragraphs[25],/第2页/u);
+  assert.doesNotMatch(result.paragraphs.join(''),/alert|悬浮广告|下一章/u);
+  const queue=new Downloads(database,fetchHtml,0);
+  t.after(()=>queue.close());
+  queue.enqueue(id,[chapters[0].id]);
+  await idle(queue);
+  await fixture.stop();
+  const fromCache=await queue.open(chapters[0].id);
+  assert.deepEqual(fromCache.paragraphs,result.paragraphs);
+  await assert.rejects(queue.open(chapters[1].id),/连接书源失败/u);
+});
+
+test('下载任务：暂停、继续、失败重试、检查更新、无重复入库、清缓存保留进度',async t=>{
+  const {database}=testDatabase(t);
+  const fixture=novelFixture();
+  const origin=await fixture.start();
+  t.after(()=>fixture.stop());
+  const fetchHtml=createFetcher({localOrigin:origin});
+  const queue=new Downloads(database,fetchHtml,40);
+  t.after(()=>queue.close());
+  const {id}=database.add(await getCatalog(origin+'/novel',fetchHtml));
+  const {chapters}=database.detail(id);
+  fixture.state.fail.add(2);
+  queue.enqueue(id);
+  queue.change('pause',id);
+  assert.equal(queue.list().some(job=>job.state==='paused'),true);
+  await idle(queue);
+  queue.change('resume',id);
+  await idle(queue);
+  assert.equal(queue.list().filter(job=>job.state==='failed').length,1);
+  fixture.state.fail.clear();
+  queue.change('retry',id);
+  await idle(queue);
+  assert.equal(database.detail(id).book.saved,3);
+  fixture.state.count=4;
+  assert.equal(database.refresh(id,await getCatalog(origin+'/novel',fetchHtml)),1);
+  assert.equal(database.refresh(id,await getCatalog(origin+'/novel',fetchHtml)),0);
+  database.saveProgress(id,chapters[0].id,{paragraph:3,offset:0,percent:20});
+  assert.equal(database.clearDownloads(id),3);
+  assert.equal(database.detail(id).position.paragraph,3);
+  assert.equal(database.detail(id).book.total,4);
+});
+
+test('备用书源：按唯一标题保留章节身份、已保存正文、进度和书签',async t=>{
+  const {database}=testDatabase(t);
+  const fixture=novelFixture();
+  const origin=await fixture.start();
+  t.after(()=>fixture.stop());
+  const fetchHtml=createFetcher({localOrigin:origin});
+  const original=await getCatalog(origin+'/novel',fetchHtml);
+  const other=await getCatalog(origin+'/other',fetchHtml);
+  const {id}=database.add(original);
+  const {chapters}=database.detail(id);
+  database.setBody(chapters[0].id,['缓存正文。']);
+  database.saveProgress(id,chapters[0].id,{paragraph:0,offset:1,percent:20});
+  database.addMark(id,chapters[0].id,0,'书签');
+  assert.throws(()=>database.addEdition(id,{...other,title:'不同名'}),/书名不同/u);
+  database.addEdition(id,other);
+  assert.throws(()=>database.switchEdition(id,{...other,chapters:other.chapters.slice(1)}),/无法匹配/u);
+  const moved=database.switchEdition(id,other);
+  assert.equal(moved.position.chapter_id,chapters[0].id);
+  assert.match(moved.chapters[0].url,/other/u);
+  assert.deepEqual(database.chapter(chapters[0].id).paragraphs,['缓存正文。']);
+  assert.equal(database.marks(id)[0].note,'书签');
+  assert.equal(moved.editions[0].url,origin+'/novel');
+});

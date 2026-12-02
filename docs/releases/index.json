@@ -1,0 +1,44 @@
+{
+  "importDate": "2026-12-02",
+  "repository": "JasyHo/ZhiYeReader",
+  "developmentVersion": "1.3.0",
+  "developmentStatus": "Still being modified; do not publish",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "platform": "win32-x64",
+      "archive": "ZhiYeReader-1.0.0-win32-x64.zip",
+      "bytes": 164682260,
+      "sha256": "2e4662f96118be9546bd89b90aaaac342a149a40edba4f3bb6eee55b1f53f608",
+      "appAsarSha256": "870f7dd49986345591b7fac80e54c987ca6a844cb9557a48e7195eec023fc49e",
+      "executableSha256": "98d829d733d335acfd30c794083896a7667294412e93b35f0f846fc2244383cb",
+      "tag": "archive/v1.0.0",
+      "releaseUrl": "https://github.com/JasyHo/ZhiYeReader/releases/tag/archive%2Fv1.0.0",
+      "sourceAvailability": "Historical binary only; complete frontend source snapshot unavailable"
+    },
+    {
+      "version": "1.1.0",
+      "platform": "win32-x64",
+      "archive": "ZhiYeReader-1.1.0-win32-x64.zip",
+      "bytes": 167715273,
+      "sha256": "4e6be519cda2274fb1e65e8c406076ba16367e04c791b2b20f27d1b687b41f88",
+      "appAsarSha256": "a7c51289e74479f9ac204b90acf37386912e3cb4c20f69b0141d21790b61f140",
+      "executableSha256": "be623b2d7aea7386bbbd939bd969e8fbe32f368cce83c66cbaf314014d774511",
+      "tag": "archive/v1.1.0",
+      "releaseUrl": "https://github.com/JasyHo/ZhiYeReader/releases/tag/archive%2Fv1.1.0",
+      "sourceAvailability": "Historical binary only; complete frontend source snapshot unavailable"
+    },
+    {
+      "version": "1.2.0",
+      "platform": "win32-x64",
+      "archive": "ZhiYeReader-1.2.0-win32-x64.zip",
+      "bytes": 167718419,
+      "sha256": "0227bf95b1e61369a1d78ead4d408194db3cbddc93d15364f40203e47dcb9380",
+      "appAsarSha256": "fac649f6aff70b00d715e4c2b6277cb71c3db0bf564668d693b728c1d273db09",
+      "executableSha256": "9a8cfc99dd172ed89e3970e964897a10adc70ae1ead9d840768b74ea4c2cca0f",
+      "tag": "archive/v1.2.0",
+      "releaseUrl": "https://github.com/JasyHo/ZhiYeReader/releases/tag/archive%2Fv1.2.0",
+      "sourceAvailability": "Historical binary only; complete frontend source snapshot unavailable"
+    }
+  ]
+}

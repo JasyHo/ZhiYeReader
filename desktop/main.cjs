@@ -1,0 +1,262 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification } = require('electron');
+const { join, basename } = require('node:path');
+const { readFile, writeFile, stat, mkdir } = require('node:fs/promises');
+const { randomUUID } = require('node:crypto');
+const { setGlobalProxyFromEnv } = require('node:http');
+const { Library } = require('./store.cjs');
+const { localBook, readBook, booksInFolder } = require('./local-import.cjs');
+const { makeEpub } = require('./epub.cjs');
+const { sampleBook } = require('./sample.cjs');
+const { createFetcher, inputUrl } = require('./sources.cjs');
+const { Downloads } = require('./downloads.cjs');
+const { discover } = require('./discover.cjs');
+const { SourceRegistry, DEFAULT_ID } = require('./book-sources.cjs');
+
+let window;
+let library;
+let downloads;
+let sourceRegistry;
+let autoTimer;
+let checking=false;
+const pending = new Map();
+const pickedBatches = new Map();
+const name = '纸页阅读器';
+const testing = !app.isPackaged && process.env.ZHIYE_TEST === '1';
+const dataOverride = (testing && process.env.ZHIYE_TEST_DATA) || app.commandLine.getSwitchValue('user-data-dir');
+if (dataOverride) app.setPath('userData', dataOverride);
+app.setName(name);
+
+const envProxy = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.https_proxy || process.env.http_proxy);
+if (!process.env.ZHIYE_TEST_ORIGIN && envProxy) setGlobalProxyFromEnv?.();
+const fetchHtml = createFetcher({
+  localOrigin: testing ? process.env.ZHIYE_TEST_ORIGIN : undefined,
+  request: testing || envProxy ? fetch : (...args) => net.fetch(...args)
+});
+
+function safeName(value) { return String(value).replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '_').slice(0,110) || '图书'; }
+
+async function preview(manifest) {
+  const token = randomUUID();
+  pending.set(token, manifest);
+  if (pending.size > 10) pending.delete(pending.keys().next().value);
+  const first = manifest.chapters[0];
+  let paragraphs = first.paragraphs || [];
+  let warning = '';
+  if (first.url) {
+    try { paragraphs = (await sourceRegistry.chapter({sourceId:manifest.sourceId,url:first.url,nextUrl:manifest.chapters[1]?.url})).paragraphs; }
+    catch (error) { warning = '首章预览失败：' + error.message; }
+  }
+  return {
+    token, title: manifest.title, author: manifest.author, source: manifest.source, url: manifest.url,
+    description: manifest.description, warning,
+    chapters: manifest.chapters.map(({ title }) => title), sample: paragraphs.slice(0,4)
+  };
+}
+
+function batchSelection(paths) {
+  if (!paths.length) throw new Error('这个文件夹里没有 TXT 或 EPUB。');
+  const token=randomUUID();
+  pickedBatches.set(token,paths);
+  if (pickedBatches.size>10) pickedBatches.delete(pickedBatches.keys().next().value);
+  return { kind:'batch', token, names:paths.map(path=>basename(path)) };
+}
+
+async function pickFiles(filters) {
+  const result = await dialog.showOpenDialog(window, { properties: ['openFile'], filters });
+  return result.canceled ? null : result.filePaths[0];
+}
+
+async function saveFile(filename, extension, bytes) {
+  const result = await dialog.showSaveDialog(window, { defaultPath: filename, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] });
+  if (result.canceled || !result.filePath) return null;
+  await writeFile(result.filePath, bytes);
+  return result.filePath;
+}
+
+async function autoUpdate() {
+  if (checking || !library?.getSetting('auto-update',false)) return 0;
+  checking=true;
+  let count=0;
+  try {
+    const books=library.books().filter(book=>book.source==='web');
+    for(const book of books) {
+      if (!library) break;
+      try {
+        const catalog=await sourceRegistry.catalogForBook(book);
+        if (library) count+=library.refresh(book.id,catalog);
+      } catch { /* The next scheduled check can retry an unavailable source. */ }
+    }
+    if (count && !testing && Notification.isSupported()) {
+      new Notification({title:'纸页阅读器',body:'书架上有 '+count+' 个新章节。'}).show();
+    }
+    return count;
+  } finally { checking=false; }
+}
+
+function handlers() {
+  return {
+    books: () => library.books(),
+    collections: () => library.collections(),
+    saveCollection: (id,name) => library.saveCollection(id,name),
+    deleteCollection: id => library.deleteCollection(id),
+    setBookCollections: (book,ids) => library.setBookCollections(book,ids),
+    workspaceTabs: () => library.workspaceTabs(),
+    saveWorkspaceTabs: ids => library.putSetting('reading-tabs',library.workspaceTabs(ids)),
+    setRead: (book,chapter,isRead) => library.setRead(book,chapter,isRead),
+    discover: kind => {
+      sourceRegistry.one(DEFAULT_ID,true);
+      return discover(kind,fetchHtml,testing ? process.env.ZHIYE_TEST_ORIGIN : undefined);
+    },
+    sources: () => sourceRegistry.summary(),
+    sourceDefinition: id => sourceRegistry.definition(id),
+    saveSources: (text,id) => sourceRegistry.import(text,id),
+    importSources: async () => {
+      const file=await pickFiles([{name:'阅读 JSON 书源',extensions:['json','txt']}]);
+      if(!file)return null;
+      if((await stat(file)).size>4*1024*1024)throw new Error('书源 JSON 超过 4 MB。');
+      return sourceRegistry.import(await readFile(file,'utf8'));
+    },
+    exportSources: async id => {
+      const entries=id?[sourceRegistry.definition(id)]:sourceRegistry.entries().map(item=>sourceRegistry.definition(item.id));
+      return saveFile('纸页-阅读书源.json','json',JSON.stringify(entries,null,2));
+    },
+    sourceEnabled: (id,enabled) => sourceRegistry.toggle(id,enabled),
+    testSource: (id,key) => sourceRegistry.test(id,key),
+    searchOnline: (keyword,page,id) => sourceRegistry.search(keyword,page,id),
+    previewSource: async result => preview(await sourceRegistry.catalog(result)),
+    autoCheck: () => library.getSetting('auto-update',false),
+    setAutoCheck: enabled => {
+      library.putSetting('auto-update',Boolean(enabled));
+      return enabled ? autoUpdate() : 0;
+    },
+    detail: id => library.detail(id),
+    sample: () => library.add(sampleBook()),
+    updateBook: (id, changes) => library.updateBook(id, changes),
+    choose: async () => {
+      const result=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],filters:[{name:'电子书',extensions:['txt','epub']}]});
+      if (result.canceled||!result.filePaths.length) return null;
+      if (result.filePaths.length===1) return {kind:'single',preview:await preview(await readBook(result.filePaths[0]))};
+      return batchSelection(result.filePaths);
+    },
+    chooseFolder: async () => {
+      const result=await dialog.showOpenDialog(window,{properties:['openDirectory']});
+      if (result.canceled||!result.filePaths[0]) return null;
+      return batchSelection(await booksInFolder(result.filePaths[0]));
+    },
+    importPicked: async (token,index) => {
+      const paths=pickedBatches.get(token);
+      if (!Number.isInteger(index)||!paths?.[index]) throw new Error('文件选择已过期，请重新选择。');
+      return library.add(await readBook(paths[index]));
+    },
+    releaseBatch: token => {pickedBatches.delete(token);},
+    importFile: (filename,bytes) => library.add(localBook(filename,bytes)),
+    previewFile: (filename, bytes) => preview(localBook(filename,bytes)),
+    previewWeb: async url => preview(await sourceRegistry.catalogForUrl(url)),
+    commit: (token, from, to, title, author) => {
+      const manifest = pending.get(token);
+      if (!manifest) throw new Error('导入预览已过期，请重新打开文件或链接。');
+      const first = Math.max(0, Math.floor(Number(from) || 1) - 1);
+      const end = Math.min(manifest.chapters.length, Math.floor(Number(to) || 0));
+      const selected = manifest.chapters.slice(first, end);
+      if (!selected.length) throw new Error('请至少选中一章。');
+      const body = manifest.source === 'web' ? manifest : { ...manifest, chapters: selected };
+      const result = library.add({ ...body, title: String(title || manifest.title).trim().slice(0,160) || manifest.title,
+        author: String(author || manifest.author).trim().slice(0,120) });
+      if (manifest.source === 'web') {
+        const urls = new Set(selected.map(chapter => chapter.url));
+        downloads.enqueue(result.id, library.detail(result.id).chapters.filter(chapter => urls.has(chapter.url)).map(chapter => chapter.id));
+      }
+      pending.delete(token);
+      return result;
+    },
+    chapter: (id, fetchMissing) => fetchMissing ? downloads.open(id) : library.chapter(id),
+    enqueue: (id, ids) => downloads.enqueue(id, ids),
+    jobs: () => downloads.list(),
+    jobAction: (action, id) => downloads.change(action, id),
+    refresh: async id => {
+      const book = library.detail(id).book;
+      if (book.source !== 'web') return 0;
+      return library.refresh(id, await sourceRegistry.catalogForBook(book));
+    },
+    addEdition: async (id, url) => library.addEdition(id, await sourceRegistry.catalogForUrl(url)),
+    switchEdition: async (id, url) => library.switchEdition(id, await sourceRegistry.catalogForUrl(url)),
+    clearDownloads: id => library.clearDownloads(id),
+    progress: (id, chapter, anchor) => { library.saveProgress(id, chapter, anchor); },
+    style: id => library.getStyle(id),
+    saveStyle: (id, style) => library.putStyle(id, style),
+    search: (book, term) => library.find(book, term),
+    marks: book => library.marks(book),
+    addMark: (book, chapter, paragraph, note) => library.addMark(book, chapter, paragraph, note),
+    deleteMark: (book, id) => {
+      library.run('DELETE FROM marks WHERE book_id=? AND id=?', book, id);
+      return library.marks(book);
+    },
+    readTime: (book, seconds) => {
+      if (Number.isInteger(seconds) && seconds > 0 && seconds <= 60 && library.get('SELECT 1 FROM books WHERE id=?', book)) {
+        library.run('INSERT INTO reading VALUES(?,?) ON CONFLICT(book_id) DO UPDATE SET seconds=seconds+excluded.seconds', book, seconds);
+      }
+    },
+    backup: async () => saveFile('纸页书库备份.json', 'json', JSON.stringify(library.backup())),
+    restore: async () => {
+      const file = await pickFiles([{ name: '纸页备份', extensions: ['json'] }]);
+      if (!file) return false;
+      const choice = await dialog.showMessageBox(window, { type: 'warning', buttons: ['取消','替换并恢复'],
+        defaultId: 0, cancelId: 0, title: '恢复书库', message: '用这个备份替换当前书库？' });
+      if (choice.response !== 1) return false;
+      if (downloads.active.size) throw new Error('请等待正在下载的章节完成后再恢复。');
+      if ((await stat(file)).size > 256 * 1024 * 1024) throw new Error('备份文件超过 256 MB。');
+      library.restore(JSON.parse(await readFile(file, 'utf8')));
+      return true;
+    },
+    exportBook: async (bookId, format) => {
+      const book = library.detail(bookId).book;
+      if (!['txt','epub'].includes(format)) throw new Error('请选择 TXT 或 EPUB。');
+      const chapters = library.all('SELECT title,body FROM chapters WHERE book_id=? AND body IS NOT NULL ORDER BY ordinal', bookId)
+        .map(chapter => ({ title: chapter.title, paragraphs: JSON.parse(chapter.body) }));
+      if (!chapters.length) throw new Error('请先下载至少一个章节。');
+      const data = format === 'epub' ? makeEpub(book, chapters) :
+        '\ufeff' + book.title + '\r\n' + chapters.map(chapter => chapter.title + '\r\n\r\n' + chapter.paragraphs.join('\r\n\r\n')).join('\r\n\r\n');
+      return saveFile(safeName(book.title) + '.' + format, format, data);
+    },
+    openLink: value => shell.openExternal(inputUrl(value).href),
+    fullscreen: () => { window.setFullScreen(!window.isFullScreen()); return window.isFullScreen(); },
+    dataLocation: () => app.getPath('userData'),
+    openDataLocation: () => shell.openPath(app.getPath('userData')),
+    testStatus: () => testing
+  };
+}
+
+function createWindow() {
+  window = new BrowserWindow({ width: 1320, height: 850, minWidth: 680, minHeight: 540,
+    show: false, title: name, backgroundColor: '#f3f5fb',
+    webPreferences: { preload: join(__dirname,'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+  window.once('ready-to-show', () => window.show());
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.loadFile(join(__dirname,'..','dist','index.html'));
+}
+
+const lock = testing || app.requestSingleInstanceLock();
+if (!lock) app.quit();
+else app.whenReady().then(async () => {
+  await mkdir(app.getPath('userData'), { recursive: true });
+  library = new Library(join(app.getPath('userData'),'library.sqlite'));
+  sourceRegistry = new SourceRegistry(library,fetchHtml);
+  downloads = new Downloads(library, fetchHtml, testing ? 20 : 400,item=>sourceRegistry.chapter(item));
+  Object.entries(handlers()).forEach(([key, handler]) => {
+    ipcMain.handle('reader:' + key, (event, ...args) => {
+      if (!event.senderFrame?.url.startsWith('file:') || event.sender !== window?.webContents) throw new Error('该页面无法访问书库。');
+      return handler(...args);
+    });
+  });
+  Menu.setApplicationMenu(null);
+  createWindow();
+  void downloads.pump();
+  autoTimer=setInterval(()=>void autoUpdate(),30*60*1000);
+  app.on('second-instance', () => {
+    if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.focus(); }
+  });
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+}).catch(error => { console.error(error); app.exit(1); });
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => { clearInterval(autoTimer); downloads?.close(); library?.close(); library = null; });

@@ -1,0 +1,67 @@
+name: Release Windows
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish Windows release
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Validate release identity
+        run: node scripts/verify-release.cjs $env:GITHUB_REF_NAME
+      - run: npm ci
+      - run: npx --no-install install-electron
+      - run: npm run check
+      - run: npm run test:desktop
+      - run: node tests/online-sources.cjs
+      - name: Download previous stable program for upgrade test
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $previous = gh api "repos/$env:GH_REPO/releases/latest" | ConvertFrom-Json
+          $version = $previous.tag_name -replace '^(archive/)?v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected previous release version' }
+          $download = "release/downloads/$version"
+          gh release download $previous.tag_name --pattern "ZhiYeReader-$version-win32-x64.zip" --dir $download
+          $zip = "$download/ZhiYeReader-$version-win32-x64.zip"
+          gh release download $previous.tag_name --pattern 'manifest.json' --dir $download
+          $expected = Get-Content "$download/manifest.json" -Raw | ConvertFrom-Json
+          if ($expected.version -ne $version -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected.sha256) { throw 'Previous release checksum mismatch' }
+          $destination = if ($version -eq '1.0.0') { 'release' } else { "release/$version" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $destination
+          "ZHIYE_UPGRADE_FROM=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: npm run package:win
+      - run: node tests/smoke-packaged.cjs
+      - run: node tests/upgrade.cjs "--from=$env:ZHIYE_UPGRADE_FROM"
+      - run: npm run release:assets
+      - name: Upload all assets, then publish
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $folder = "release/uploads/$version"
+          $assets = @("$folder/ZhiYeReader-$version-win32-x64.zip", "$folder/ZhiYeReader-$version-win32-x64.zip.sha256", "$folder/manifest.json")
+          $notes = "变更记录：https://github.com/$env:GH_REPO/blob/$env:GITHUB_REF_NAME/CHANGELOG.md。升级前请导出书库备份，解压到新目录后运行完整程序文件夹。已通过核心测试、桌面测试、发布程序启动及上一稳定版升级测试。"
+          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --title "纸页阅读器 $version" --notes $notes --draft
+          gh release edit $env:GITHUB_REF_NAME --draft=false --latest

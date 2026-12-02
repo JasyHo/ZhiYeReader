@@ -1,0 +1,133 @@
+const assert=require('node:assert/strict');
+const {mkdtemp,realpath,mkdir,writeFile,readFile,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
+const {resolve,join,dirname,basename}=require('node:path');
+const {_electron}=require('playwright');
+const {sourceFixture,sourceDefinitions}=require('./source-fixture.cjs');
+
+const root=resolve(__dirname,'..');
+const fixture=sourceFixture();
+const errors=[];
+let app,page,profile,parent,origin;
+const buttons=(label,scope=page)=>scope.getByRole('button',{name:label,exact:true});
+const shown=target=>target.first().waitFor({state:'visible',timeout:12000});
+const nav=label=>buttons(label,page.getByRole('navigation',{name:'主导航'}));
+const modal=label=>page.getByRole('dialog',{name:label});
+
+async function launch() {
+  app=await _electron.launch({args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:join(profile,'profile'),
+    ZHIYE_TEST_ORIGIN:origin},timeout:25000});
+  page=await app.firstWindow();
+  page.on('pageerror',error=>errors.push(error.message));
+  await shown(page.getByRole('heading',{name:'我的书架',exact:true}));
+}
+
+async function selectFile(kind,file) {
+  await app.evaluate(({dialog},{kind,file})=>{
+    if(kind==='open')dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
+    if(kind==='save')dialog.showSaveDialog=async()=>({canceled:false,filePath:file});
+  },{kind,file});
+}
+
+async function search() {
+  await page.getByRole('searchbox',{name:'书名或作者'}).fill('海边');
+  await buttons('搜索图书').click();
+  await shown(page.locator('.online-search-results button').first());
+}
+
+async function run() {
+  parent=await realpath(tmpdir());
+  profile=await mkdtemp(join(parent,'zhiye-sources-test-'));
+  origin=await fixture.start();
+  const {css,json}=sourceDefinitions(origin);
+  await launch();
+  await nav('书源管理').click();
+  await page.getByRole('checkbox',{name:'启用 速读谷',exact:true}).uncheck();
+  await buttons('添加书源').click();
+  await modal('添加书源').getByRole('textbox',{name:'书源 JSON'}).fill(JSON.stringify(css));
+  await buttons('保存书源',modal('添加书源')).click();
+  await shown(page.getByRole('heading',{name:'海湾 CSS',exact:true}));
+
+  const file=join(profile,'sources.json');
+  const scripted={...css,bookSourceName:'脚本示例',bookSourceUrl:origin+'/js/',searchUrl:'@js:ignored'};
+  const broken={...css,bookSourceName:'失败示例',bookSourceUrl:origin+'/broken/',searchUrl:'/unavailable'};
+  await writeFile(file,JSON.stringify([css,json,scripted,broken,{bookSourceName:'错误结构'}]));
+  await selectFile('open',file);
+  await buttons('导入 JSON').click();
+  await shown(page.getByText(/新增 3 个，更新 0 个，重复 1 个/u));
+  assert.equal(await page.getByRole('checkbox',{name:'启用 脚本示例',exact:true}).isEnabled(),false);
+  await buttons('编辑 海湾 JSON').click();
+  await modal('编辑 海湾 JSON').getByRole('textbox',{name:'书源 JSON'}).fill(JSON.stringify({...json,bookSourceName:'海湾 API'}));
+  await buttons('保存书源',modal('编辑 海湾 JSON')).click();
+  await shown(page.getByRole('heading',{name:'海湾 API',exact:true}));
+  const exportPath=join(profile,'export.json');
+  await selectFile('save',exportPath);
+  await buttons('导出全部').click();
+  await shown(page.getByText('已导出书源 JSON',{exact:true}));
+  const exported=JSON.parse(await readFile(exportPath,'utf8'));
+  assert.equal(exported.find(item=>item.bookSourceName==='海湾 API').otherLegacyField.keep,'原样往返');
+  assert.equal(exported.find(item=>item.bookSourceName==='速读谷').enabled,false);
+  console.log('PASS 添加、文件导入、去重、编辑、启停、原格式导出');
+
+  await buttons('测试 海湾 CSS').click();
+  let testing=modal('测试 海湾 CSS');
+  await testing.getByRole('searchbox',{name:'测试书名或作者'}).fill('海边');
+  await buttons('开始测试',testing).click();
+  await shown(testing.getByRole('heading',{name:'完整测试通过'}));
+  await shown(testing.getByText('目录 · 通过 · 2 章',{exact:true}));
+  await shown(testing.getByText('正文 · 通过 · 3 段',{exact:true}));
+  await buttons('关闭',testing).click();
+  await buttons('测试 失败示例').click();
+  testing=modal('测试 失败示例');
+  await testing.getByRole('searchbox',{name:'测试书名或作者'}).fill('海边');
+  await buttons('开始测试',testing).click();
+  await shown(testing.getByText(/搜索 · 失败 · 书源返回 HTTP 503/u));
+  await buttons('关闭',testing).click();
+
+  await nav('在线搜书').click();
+  await search();
+  await shown(page.locator('.online-search-results').getByText('海边的纸船',{exact:true}));
+  await shown(page.locator('.online-search-results').getByText('海边的索引',{exact:true}));
+  await shown(page.getByText('1 个书源搜索失败',{exact:true}));
+  await page.getByRole('combobox',{name:'搜索范围'}).selectOption({label:'海湾 CSS'});
+  await search();
+  await shown(page.getByRole('heading',{name:'「海边」1 条结果',exact:true}));
+  await page.locator('.online-search-results button').click();
+  const importing=modal('导入图书');
+  await shown(importing.getByRole('heading',{name:'已识别 2 章'}));
+  await importing.getByRole('spinbutton',{name:'结束章节'}).fill('1');
+  await buttons('加入书架',importing).click();
+  await shown(page.getByText(/2 章 · 1 章已离线/u));
+  console.log('PASS 测试分阶段，跨源搜索、失败隔离、单源筛选、预览和选章下载');
+
+  await nav('书源管理').click();
+  await page.getByRole('checkbox',{name:'启用 海湾 CSS',exact:true}).uncheck();
+  await nav('在线搜书').click();
+  await search();
+  assert.equal(await page.locator('.online-search-results').getByText('海边的纸船',{exact:true}).count(),0);
+  await mkdir(join(root,'test-results'),{recursive:true});
+  await page.screenshot({path:join(root,'test-results','online-search.png')});
+  await nav('书源管理').click();
+  await page.screenshot({path:join(root,'test-results','source-manager.png')});
+  await app.close();app=null;
+  await fixture.close();
+  await launch();
+  await buttons('打开作品 海边的纸船').click();
+  await buttons('开始阅读').click();
+  await shown(page.locator('.reader-article p').getByText('第二页的完整内容。',{exact:true}));
+  assert.deepEqual(errors,[]);
+  console.log('PASS 停用书源从在线搜索排除；停站并重启后仍可阅读已保存的两页正文');
+}
+
+run().catch(async error=>{
+  console.error(error,errors);
+  if(page) await page.screenshot({path:join(root,'test-results','source-failure.png')}).catch(()=>{});
+  process.exitCode=1;
+}).finally(async()=>{
+  if(app)await app.close().catch(()=>{});
+  await fixture.close().catch(()=>{});
+  if(profile) {
+    const target=await realpath(profile);
+    if(dirname(target)===parent&&basename(target).startsWith('zhiye-sources-test-'))await rm(target,{recursive:true,force:true});
+  }
+});

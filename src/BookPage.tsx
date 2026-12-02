@@ -1,0 +1,123 @@
+import {useEffect,useState} from 'react';
+import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw} from 'lucide-react';
+import {Cover,Dialog,formatSize} from './components';
+import {BookCollections} from './Collections';
+import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail} from './types';
+
+export function BookPage({id,back,read,report,collections,collectionsChanged}:{id:string;back:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
+  const [detail,setDetail]=useState<Detail>();
+  const [error,setError]=useState('');
+  const [query,setQuery]=useState('');
+  const [reverse,setReverse]=useState(false);
+  const [readFilter,setReadFilter]=useState<'all'|'read'|'unread'>('all');
+  const [page,setPage]=useState(1);
+  const [edit,setEdit]=useState(false);
+  const [title,setTitle]=useState('');
+  const [author,setAuthor]=useState('');
+  const [tag,setTag]=useState('');
+  const [source,setSource]=useState('');
+  const [sourceOpen,setSourceOpen]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [confirm,setConfirm]=useState(false);
+  const [exportDialog,setExportDialog]=useState(false);
+  const [collectionDialog,setCollectionDialog]=useState(false);
+  useEffect(()=>{
+    let alive=true;
+    const load=()=>void api.detail(id).then(item=>{if(alive)setDetail(item);}).catch(e=>{if(alive)setError(errorText(e));});
+    load();
+    const timer=window.setInterval(load,1250);
+    return()=>{alive=false;clearInterval(timer);};
+  },[id]);
+  async function perform<T>(task:()=>Promise<T>,message?:(result:T)=>string) {
+    setBusy(true);setError('');
+    try {
+      const result=await task();
+      if(message) {const label=message(result);if(label)report(label);}
+      setDetail(await api.detail(id));
+    } catch(e) {setError(errorText(e));}
+    finally {setBusy(false);}
+  }
+  if(!detail) return <section className="content"><button className="plain" onClick={back}><ArrowLeft size={17}/>返回书架</button><p role={error?'alert':'status'}>{error||'正在打开作品…'}</p></section>;
+  const {book,chapters,editions}=detail;
+  const list=chapters.filter(row=>row.title.includes(query.trim())&&(readFilter==='all'||Boolean(row.read_at)===(readFilter==='read')));
+  if(reverse)list.reverse();
+  const chapterText=(row:Chapter)=>row.state==='ready'?'已离线':row.state==='failed'?'待重试':'在线';
+  const next=chapters.find(row=>!row.read_at);
+
+  return <section className="content book-page">
+    <button className="plain back-link" onClick={back}><ArrowLeft size={17}/>返回</button>
+    <div className="book-hero">
+      <Cover book={book} large/>
+      <div className="book-description">
+        <p className="book-source">{sourceLabel[book.source]}{book.categories&&' / '+book.categories}</p>
+        <h1>{book.title}</h1><p className="byline">{book.author||'作者未填写'}</p>
+        {book.description&&<p className="synopsis">{book.description}</p>}
+        <p className="muted">{book.total} 章 · {book.saved} 章已离线 · {formatSize(book.bytes)}</p>
+        <p className="chapter-read-count">已读 {book.read_count} / {book.total} 章</p>
+        <div className="actions">
+          <button className="primary" onClick={()=>read()}><BookOpen size={18}/>{book.chapter_id?'继续阅读':'开始阅读'}</button>
+          {book.source==='web'&&<>
+            <button className="secondary" disabled={busy||book.saved===book.total} onClick={()=>void perform(()=>api.enqueue(id),()=> '待下载章节已加入队列')}><Download size={17}/>下载剩余章节</button>
+            <button className="secondary" disabled={busy} onClick={()=>void perform(()=>api.refresh(id),count=>count?'新增 '+count+' 章':'目录已是最新')}><RefreshCw size={17}/>检查更新</button>
+          </>}
+        </div>
+      </div>
+    </div>
+    <div className="book-tools">
+      <button className="plain" onClick={()=>setCollectionDialog(true)}>加入书单</button>
+      {collections.filter(item=>item.bookIds.includes(id)).map(item=><span className="collection-chip" key={item.id}>{item.name}</span>)}
+      <label>阅读状态<select value={book.state} onChange={event=>void perform(()=>api.updateBook(id,{state:event.target.value as typeof book.state}))}>
+        <option value="reading">在读</option><option value="later">待读</option><option value="finished">已读完</option>
+      </select></label>
+      <button className="plain" onClick={()=>void perform(()=>api.updateBook(id,{pinned:book.pinned?0:1}))}>{book.pinned?'取消置顶':'置顶'}</button>
+      <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
+      <button className="plain" disabled={!book.saved} onClick={()=>setExportDialog(true)}>导出</button>
+      {book.url&&<><button className="plain" onClick={()=>void perform(()=>api.openLink(book.url))}><ExternalLink size={15}/>打开原站</button>
+        <button className="plain" onClick={()=>setSourceOpen(true)}>备用书源</button><button className="plain" disabled={!book.saved} onClick={()=>setConfirm(true)}>清理缓存</button></>}
+    </div>
+    {error&&<p className="error" role="alert">{error}</p>}
+    <section className="catalog">
+      <div className="section-head"><div><h2>章节目录</h2>{next&&<button className="plain jump" onClick={()=>read(next.id)}>打开第一章未读</button>}</div>
+      <div className="actions"><input type="search" placeholder="搜索章节" aria-label="搜索目录" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);}}/>
+      <select aria-label="章节阅读状态" value={readFilter} onChange={event=>{setReadFilter(event.target.value as typeof readFilter);setPage(1);}}>
+        <option value="all">全部章节</option><option value="unread">未读章节</option><option value="read">已读章节</option>
+      </select>
+      <button className="secondary" onClick={()=>{setReverse(!reverse);setPage(1);}}>{reverse?'最新在前':'最早在前'}</button></div></div>
+      {!list.length&&<p className="muted">没有匹配的章节。</p>}
+      <div className="chapter-list">{list.slice(0,page*70).map(row=><div key={row.id}>
+        <button className="chapter-open" onClick={()=>read(row.id)}><span>{row.title}</span><small className={row.state==='ready'?'ready':'muted'}>{chapterText(row)}{row.read_at?' · 已读':''}</small></button>
+        <button className="icon chapter-mark" disabled={busy} aria-pressed={Boolean(row.read_at)}
+          aria-label={(row.read_at?'标为未读 ':'标为已读 ')+row.title} title={row.read_at?'标为未读':'标为已读'}
+          onClick={()=>void perform(()=>api.setRead(id,row.id,!row.read_at))}>{row.read_at?<CircleCheck size={17}/>:<Circle size={17}/>}</button>
+        {row.url&&row.state!=='ready'&&<button className="icon" aria-label={'下载 '+row.title} title="下载本章" onClick={()=>void perform(()=>api.enqueue(id,[row.id]),()=> '已加入下载')}><Download size={16}/></button>}
+      </div>)}</div>
+      {list.length>page*70&&<button className="secondary more" onClick={()=>setPage(page+1)}>显示更多章节</button>}
+    </section>
+    {collectionDialog&&<BookCollections book={id} items={collections} changed={collectionsChanged} close={()=>setCollectionDialog(false)}/>}
+    {edit&&<Dialog title="编辑书籍" close={()=>setEdit(false)}>
+      <div className="stack"><label className="stack">书名<input value={title} onChange={event=>setTitle(event.target.value)}/></label>
+      <label className="stack">作者<input value={author} onChange={event=>setAuthor(event.target.value)}/></label>
+      <label className="stack">分类<input value={tag} onChange={event=>setTag(event.target.value)}/></label></div>
+      <div className="dialog-actions"><button className="primary" disabled={busy||!title.trim()} onClick={()=>{setEdit(false);void perform(()=>api.updateBook(id,{title,author,categories:tag}),()=> '已保存书籍信息');}}>保存</button></div>
+    </Dialog>}
+    {sourceOpen&&<Dialog title="备用书源" close={()=>setSourceOpen(false)}>
+      <p className="muted">当前来源</p><p className="break">{book.url}</p>
+      {editions.map(edition=><div className="source-item" key={edition.url}><span className="break">{edition.label}<small>{edition.url}</small></span>
+        <button className="secondary" disabled={busy} onClick={()=>void perform(()=>api.switchEdition(id,edition.url),()=> '已切换当前书源')}>切换</button></div>)}
+      <form className="stack" onSubmit={event=>{event.preventDefault();void perform(()=>api.addEdition(id,source),()=>{setSource('');return '已添加备用书源';});}}>
+        <label className="stack">备用目录链接<input type="url" required value={source} onChange={event=>setSource(event.target.value)}/></label>
+        <button className="primary" disabled={busy||!source}>验证并添加</button>
+      </form>
+      {error&&<p className="error" role="alert">{error}</p>}
+    </Dialog>}
+    {confirm&&<Dialog title="清理离线正文" close={()=>setConfirm(false)}>
+      <p>清理这本书下载的章节正文？书架、书签和进度会继续保留。</p>
+      <div className="dialog-actions"><button className="secondary" onClick={()=>setConfirm(false)}>取消</button><button className="danger" onClick={()=>{setConfirm(false);void perform(()=>api.clearDownloads(id),count=>'已清理 '+count+' 章');}}>清理</button></div>
+    </Dialog>}
+    {exportDialog&&<Dialog title="导出已离线章节" close={()=>setExportDialog(false)}>
+      <p>当前保存了 {book.saved} / {book.total} 章。请选择适合的格式。</p>
+      <div className="dialog-actions">{(['txt','epub'] as const).map(format=><button className="secondary" key={format} disabled={busy}
+        onClick={()=>{setExportDialog(false);void perform(()=>api.exportBook(id,format),file=>file?'已导出 '+format.toUpperCase():'');}}>导出 {format.toUpperCase()}</button>)}</div>
+    </Dialog>}
+  </section>;
+}
