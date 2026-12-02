@@ -10,7 +10,11 @@
 - 正文目录显示字数，未下载是空心圆，已下载是圆圈打勾。实测打开未下载章节、下载失败后重试、后台下载完成后自动刷新，以及换章后保留目录、搜索词和排序；已读标记独立保留。
 - 未下载且书源未提供字数时显示“—”，下载后统计；书源未提供章节更新时间时不显示日期。现有缓存不为补日期而重新下载。
 
-桌面截图：`test-results/reader-chapter-metadata.png`、`test-results/reader-toc-enhancements.png`。本轮验证为源码桌面运行，尚未重新打包或正式发布。
+桌面截图：`test-results/reader-chapter-metadata.png`、`test-results/reader-toc-enhancements.png`。
+
+本轮随后按源码提交 `8fa9e69` 重新构建并打包到 `release/1.5.0-preview-8fa9e69/ZhiYeReader-win32-x64/`，保留原 `release/1.5.0/`。打包使用项目已安装的 Electron 45.5.0 运行时。核对 ASAR 内版本、核心文件与源码一致，未包含书库、备份或测试临时目录；输出目录附有 `build-manifest.json` 和 SHA-256。
+
+实际新旧便携程序使用同一份独立临时书库完成升级检查，保留正文、段内进度、排版、书签及已读状态，并为旧缓存补算字数。新包中实测章节信息、目录字数和下载图标、换章保持展开、背景上传，以及正常关闭窗口后重启保留背景。截图位于 `test-results/packaged-reader-1.5.0.png`。未打开用户日常书库；此包仅供本地试用，未推送或正式发布。
 
 ## 1.5.0 阅读规则、速读谷长目录和续读验收
 
