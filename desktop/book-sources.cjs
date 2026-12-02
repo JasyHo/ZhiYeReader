@@ -1,4 +1,4 @@
-const { randomUUID }=require('node:crypto');
+const { createHash, randomUUID }=require('node:crypto');
 const iconv=require('iconv-lite');
 const JSON5=require('json5');
 const { inputUrl,getCatalog,fetchChapter }=require('./sources.cjs');
@@ -10,6 +10,7 @@ const { decodeSources, sourceList, readSourceLink, SOURCE_BATCH_LIMIT } = requir
 const catalogOnly = source => source.zhiyeGenerated?.mode === 'link' && !source.searchUrl;
 
 const DEFAULT_ID='builtin:suduguu';
+const comparable=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,'');
 const isDefault=value=>/^(?:www\.)?suduguu\.com$/iu.test(inputUrl(value).hostname);
 const DEFAULT_SOURCE={
   bookSourceName:'速读谷',bookSourceUrl:'https://www.suduguu.com',bookSourceGroup:'内置',bookSourceType:0,enabled:true,
@@ -77,11 +78,16 @@ function splitRequest(value) {
 function substitute(template,key,page,charset,encoded=true) {
   const encode=term=>{
     if(!encoded)return term;
+    if(/^escape$/iu.test(charset))return term.replace(/[^\w@*+./-]/gu,letter=>letter.split('').map(unit=>{
+      const code=unit.charCodeAt(0);
+      return code<256?'%'+code.toString(16).padStart(2,'0').toUpperCase():'%u'+code.toString(16).padStart(4,'0').toUpperCase();
+    }).join(''));
     if(!charset||/^utf-?8$/iu.test(charset))return encodeURIComponent(term);
     if(!iconv.encodingExists(charset))throw new Error('此书源的搜索编码暂不支持。');
     return Array.from(iconv.encode(term,charset),byte=>'%'+byte.toString(16).padStart(2,'0')).join('').toUpperCase();
   };
-  return String(template).replace(/\{\{\s*(key(?:\[\d{1,2}\])?|searchKey|page(?:\s*-\s*1)?)\s*\}\}/gu,(_,value)=>{
+  const input=String(template).replace(/\{\{\s*\(\s*page\s*-\s*1\s*\)\s*\*\s*(\d{1,3})\s*\}\}/gu,(_,size)=>String((page-1)*Number(size)));
+  return input.replace(/\{\{\s*(key(?:\[\d{1,2}\])?|searchKey|page(?:\s*-\s*1)?)\s*\}\}/gu,(_,value)=>{
     if (value.startsWith('page')) return String(value.includes('-')?page-1:page);
     const index = value.match(/\[(\d+)\]/u);
     return encode(index ? Array.from(key)[Number(index[1])] ?? '' : key);
@@ -137,23 +143,40 @@ function fieldOr(root,rule) {
   catch {return '';}
 }
 
-function links(root,rule,base,bookUrl=base) {
+function linkSpecs(root,rule,base,bookUrl=base) {
   if(!rule)return [];
   const value=String(rule).replace(/\{\{\s*book\.bookUrl\s*\}\}/gu,bookUrl)
     .replace(/\{\{\s*baseUrl\s*\}\}/gu,base);
   const direct=/^https?:/iu.test(value)||(/^\/(?!\/)/u.test(value)&&!/[\[\]()@]/u.test(value)&&!/^\/(?:html|body)(?:\/|$)/iu.test(value));
-  const result=direct?value:field(root,value);
+  let missing=false;
+  const result=direct?value.replace(/\{\{\s*([^{}\r\n]+?)\s*\}\}|\{(\$\.[\w.[\]-]+)\}/gu,(_,double,single)=>{
+    const resolved=field(root,double??single);
+    if(!resolved)missing=true;
+    return resolved;
+  }):field(root,value);
+  if(missing)return [];
   return result.split(/\r?\n/u).flatMap(item=>{
     if(!item.trim())return [];
     try {
-      const spec=requestSpec(item,base);
-      if(spec.method!=='GET')throw new Error('章节链接需要 GET。');
-      return [spec.url];
+      return [requestSpec(item,base)];
     } catch(error) {
       if(/WebView|脚本|JSON 配置|网址变量|GET/u.test(error.message))throw error;
       return [];
     }
   });
+}
+
+function getLinks(root,rule,base,bookUrl) {
+  return linkSpecs(root,rule,base,bookUrl).map(spec=>{
+    if(spec.method!=='GET')throw new Error('章节正文链接需要 GET。');
+    return spec.url;
+  });
+}
+
+function postReference(spec) {
+  return spec.method==='POST'?spec.url+','+JSON.stringify({
+    method:spec.method,body:spec.body,headers:spec.headers,charset:spec.encoding
+  }):undefined;
 }
 
 async function parsePage(spec,fetchPage,parse) {
@@ -172,11 +195,14 @@ async function searchSource(entry,key,page,fetchPage) {
     const results=[];
     for(const item of rows(root,rule.bookList)) {
       const title=field(item,rule.name);
-      const url=links(item,rule.bookUrl,base)[0];
-      if(!title||!url||unique.has(url))continue;
-      unique.add(url);
+      const spec=linkSpecs(item,rule.bookUrl,base)[0];
+      if(!title||!spec)continue;
+      const request=postReference(spec);
+      const locator=request??spec.url;
+      if(unique.has(locator))continue;
+      unique.add(locator);
       results.push({title,author:fieldOr(item,rule.author),kind:fieldOr(item,rule.kind).replace(/\s*\n\s*/gu,' · '),
-        lastChapter:fieldOr(item,rule.lastChapter),url,sourceId:entry.id,sourceName:definition.bookSourceName});
+        lastChapter:fieldOr(item,rule.lastChapter),url:spec.url,request,sourceId:entry.id,sourceName:definition.bookSourceName});
     }
     return results;
   });
@@ -187,38 +213,52 @@ async function sourceCatalog(entry,result,fetchPage) {
   const raw=entry.definition;
   const infoRule=raw.ruleBookInfo??{};
   const tocRule=raw.ruleToc;
-  const info=await parsePage(requestSpec(result.url,raw.bookSourceUrl),fetchPage,(page,url)=>{
-    const root=infoRule.init?rows(page,infoRule.init)[0]??page:page;
-    return {url,title:fieldOr(root,infoRule.name)||result.title||field(root,root?.nodeType?'h1@text':'name'),
-    author:fieldOr(root,infoRule.author)||result.author||'',
-    categories:fieldOr(root,infoRule.kind)||result.kind||'',
-    description:fieldOr(root,infoRule.intro).slice(0,800),
-    toc:links(root,infoRule.tocUrl,url,result.url)[0]||url};
+  const request=requestSpec(result.request??result.url,raw.bookSourceUrl);
+  if(result.request && request.url!==inputUrl(result.url).href)throw new Error('作品请求与搜索结果地址不一致。');
+  const reference=postReference(request);
+  const parseToc=(root,base)=>({
+    chapters:rows(root,tocRule.chapterList).flatMap(item=>{
+      const title=field(item,tocRule.chapterName);
+      const link=getLinks(item,tocRule.chapterUrl,base,result.url)[0];
+      return title&&link?[{key:link,url:link,title}]:[];
+    }),
+    next:linkSpecs(root,tocRule.nextTocUrl,base,result.url)
   });
-  const seen=new Set(), chapterUrls=new Set(),chapters=[],next=[info.toc];
-  while(next.length) {
-    const url=next.shift();
-    if(seen.has(url))continue;
-    if(seen.size>=30)throw new Error('目录分页超过 30 页。');
-    seen.add(url);
-    const parsed=await parsePage(requestSpec(url,info.url),fetchPage,(root,base)=>({
-      chapters:rows(root,tocRule.chapterList).flatMap(item=>{
-        const title=field(item,tocRule.chapterName);
-        const link=links(item,tocRule.chapterUrl,base,info.url)[0];
-        return title&&link?[{key:link,url:link,title}]:[];
-      }),
-      next:links(root,tocRule.nextTocUrl,base,info.url)
-    }));
+  const info=await parsePage(request,fetchPage,(page,url)=>{
+    const root=infoRule.init?rows(page,infoRule.init)[0]??page:page;
+    const toc=linkSpecs(root,infoRule.tocUrl,url,result.url)[0];
+    return {url,title:fieldOr(root,infoRule.name)||result.title||field(root,root?.nodeType?'h1@text':'name'),
+      author:fieldOr(root,infoRule.author)||result.author||'',
+      categories:fieldOr(root,infoRule.kind)||result.kind||'',
+      description:fieldOr(root,infoRule.intro).slice(0,800),
+      toc, initial:toc?null:parseToc(page,url)};
+  });
+  const seen=new Set(), chapterUrls=new Set(),chapters=[];
+  const next=[];
+  function append(parsed) {
     for(const chapter of parsed.chapters) {
       if(chapterUrls.has(chapter.key))continue;
       chapterUrls.add(chapter.key);chapters.push(chapter);
     }
-    next.push(...parsed.next.filter(item=>!seen.has(item)));
+    next.push(...parsed.next);
+  }
+  if(info.initial) {
+    append(info.initial);
+    seen.add(reference??info.url);
+  } else next.push(info.toc);
+  while(next.length) {
+    const spec=next.shift();
+    const locator=postReference(spec)??spec.url;
+    if(seen.has(locator))continue;
+    if(seen.size>=30)throw new Error('目录分页超过 30 页。');
+    seen.add(locator);
+    append(await parsePage(spec,fetchPage,parseToc));
   }
   if(String(tocRule.chapterList).startsWith('-'))chapters.reverse();
   if(!info.title||!chapters.length)throw new Error('没有解析到书名或章节目录。');
+  const suffix=reference?'#post-'+createHash('sha256').update(reference).digest('hex'):'';
   return {title:info.title,author:info.author,categories:info.categories,description:info.description,
-    source:'web',sourceId:entry.id,url:info.url,key:'web:'+info.url,chapters};
+    source:'web',sourceId:entry.id,sourceRequest:reference,url:reference?chapters[0].url:info.url,key:'web:'+info.url+suffix,chapters};
 }
 
 async function sourceChapter(entry,value,fetchPage,nextChapter) {
@@ -232,6 +272,10 @@ async function sourceChapter(entry,value,fetchPage,nextChapter) {
     seen.add(current);
     const page=await parsePage(requestSpec(current,entry.definition.bookSourceUrl),fetchPage,(root,base)=>{
       let content=paragraphs(root,rule.content,rule.replaceRegex);
+      if (root?.nodeType===9 && content.length===1) {
+        const only=comparable(content[0]);
+        if (only && Array.from(root.querySelectorAll('h1,h2,h3')).some(node=>comparable(node.textContent)===only)) content=[];
+      }
       if (!content.length && root?.nodeType === 9 && !entry.definition.zhiyeGenerated) {
         const selector = [
           'article.article-content', '.reading-content', '#chaptercontent', '#chapter-content', '.read-content', '.chapter-content'
@@ -241,9 +285,9 @@ async function sourceChapter(entry,value,fetchPage,nextChapter) {
           if (fallback.join('').length >= 150) { content=fallback; generic=true; }
         }
       }
-      return {paragraphs:content,next:links(root,rule.nextContentUrl,base)[0]};
+      return {paragraphs:content,next:getLinks(root,rule.nextContentUrl,base)[0]};
     });
-    if(!page.paragraphs.length)throw new Error('正文规则没有匹配到内容。');
+    if(!page.paragraphs.length)throw new Error('正文规则没有匹配到内容，或只匹配到章节标题。');
     for(const line of page.paragraphs)if(output.at(-1)!==line)output.push(line);
     current=page.next;
   }
@@ -361,7 +405,10 @@ class SourceRegistry {
       if (!onlyCatalog) {
         const results = await searchSource(entry, keyword, 1, this.fetchPage);
         if (!results.length) throw new Error('没有匹配结果，请换一本该书源有收录的书。');
-        candidate = results.find(item => item.title === keyword) ?? results[0];
+        const normalized = comparable(keyword);
+        candidate = results.find(item=>comparable(item.title)===normalized) ??
+          results.find(item=>[item.title,item.author].some(value=>normalized&&comparable(value).includes(normalized)));
+        if (!candidate) throw new Error('站点返回 '+results.length+' 条结果，但书名和作者都没有匹配测试词。');
         stages.push({stage,ok:true,detail:results.length+' 条结果'});
       } else if (inputUrl(candidate.url).origin !== inputUrl(entry.definition.bookSourceUrl).origin) {
         throw new Error('样例目录与书源网址需要使用同一站点。');
@@ -439,7 +486,11 @@ class SourceRegistry {
 
   catalogForBook(book) {
     const id=this.library.getSetting('source-for-book:'+book.id,null);
-    if (id && typeof id === 'object') return sourceCatalog({ id: 'website', definition: id }, book, this.fetchPage);
+    if (id && typeof id === 'object') {
+      if(id.request&&id.id)return this.catalog({sourceId:id.id,request:id.request,url:requestSpec(id.request,book.url).url,
+        title:book.title,author:book.author,kind:book.categories});
+      return sourceCatalog({id:'website',definition:id},book,this.fetchPage);
+    }
     if(!id)return isDefault(book.url)?this.catalog({sourceId:DEFAULT_ID,url:book.url}):getCatalog(book.url,this.fetchPage);
     return this.catalog({sourceId:id,url:book.url,title:book.title,author:book.author,kind:book.categories});
   }
@@ -456,7 +507,7 @@ class SourceRegistry {
     const id=item.sourceId??this.library.getSetting('source-for-book:'+item.book_id,null)??(isDefault(item.url)?DEFAULT_ID:null);
     if(!id)return fetchChapter(item.url,this.fetchPage);
     const next=item.nextUrl??(item.book_id?this.library.get('SELECT n.url FROM chapters n JOIN chapters c ON n.book_id=c.book_id WHERE c.id=? AND n.ordinal>c.ordinal ORDER BY n.ordinal LIMIT 1',item.id)?.url:undefined);
-    const entry = typeof id === 'object' ? { id: 'website', definition: id } : this.one(id, true);
+    const entry = typeof id === 'object' && !id.request ? { id: 'website', definition: id } : this.one(id.id??id, true);
     return sourceChapter(entry,item.url,this.fetchPage,next);
   }
 }

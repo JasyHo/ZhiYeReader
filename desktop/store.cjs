@@ -80,7 +80,8 @@ class Library {
         id, manifest.key, manifest.title, manifest.author, manifest.categories, manifest.description,
         manifest.source, manifest.url, now, now, 'reading', 0);
       const sourceKey='source-for-book:'+id;
-      const source = manifest.sourceId || manifest.sourceDefinition;
+      const source = manifest.sourceId && manifest.sourceRequest ? {id:manifest.sourceId,request:manifest.sourceRequest} :
+        manifest.sourceId || manifest.sourceDefinition;
       if (source && !this.getSetting(sourceKey,null)) this.putSetting(sourceKey,source);
       const changed = this.addChapters(id, manifest.chapters);
       if (changed) this.run('UPDATE books SET updated=? WHERE id=?', now, id);
@@ -187,7 +188,8 @@ class Library {
       this.addChapters(bookId, catalog.chapters);
       this.run('UPDATE books SET origin=?,url=?,updated=? WHERE id=?', catalog.key, catalog.url, Date.now(), bookId);
       const sourceKey='source-for-book:'+bookId;
-      const source = catalog.sourceId || catalog.sourceDefinition;
+      const source = catalog.sourceId && catalog.sourceRequest ? {id:catalog.sourceId,request:catalog.sourceRequest} :
+        catalog.sourceId || catalog.sourceDefinition;
       if (source) this.putSetting(sourceKey,source);
       else this.run('DELETE FROM settings WHERE key=?',sourceKey);
       this.run('DELETE FROM editions WHERE book_id=? AND url=?', bookId, catalog.url);

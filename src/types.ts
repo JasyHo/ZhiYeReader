@@ -2,7 +2,7 @@ import type { ReadingScript } from '../shared/chinese.mjs';
 
 export type SourceTest = {when:number;title:string;ok:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
 export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;warning:string;checked:SourceTest|null};
-export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;url:string;sourceId:string;sourceName:string};
+export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;url:string;request?:string;sourceId:string;sourceName:string};
 export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[]};
 export type WebSearchResult = {title:string;snippet:string;url:string;host:string};
 export type SourceImport = {added:number;updated:number;skipped:number;limited:number;disabled:number;errors:string[];items:SourceItem[]};

@@ -9,7 +9,7 @@ const attr=/^(?:text|textNodes|ownText|html|all|[a-zA-Z][a-zA-Z0-9_:-]*)$/u;
 const javascript=/<\/?js>|@js\s*:|(?:^|@)javascript:/iu;
 
 function replacementRegex(pattern) {
-  return new RE2(pattern.replace(/\\([！？，。；：、“”‘’（）《》【】])/gu,'$1'),'gu');
+  return new RE2(pattern.replace(/\\([!<>=:"'\/！？，。；：、“”‘’（）《》【】])/gu,'$1'),'gu');
 }
 
 function asText(value) {
@@ -48,8 +48,13 @@ function legacySelect(root,rule) {
     const value=rest.join('.');
     if(kind==='text') items=Array.from(root.querySelectorAll('*')).filter(item=>item.textContent?.trim()===value);
     else if(['class','id','tag'].includes(kind)) {
-      const target=String(value).replace(/[^\p{L}\p{N}_-]/gu,letter=>'\\'+letter.codePointAt(0).toString(16)+' ');
-      items=Array.from(root.querySelectorAll((kind==='class'?'.':kind==='id'?'#':'')+target));
+      const escapeName=name=>name.replace(/[^\p{L}\p{N}_-]/gu,letter=>'\\'+letter.codePointAt(0).toString(16)+' ');
+      const selector=kind==='class'?value.trim().split(/\s+/u).filter(Boolean).map(name=>'.'+escapeName(name)).join(''):
+        (kind==='id'?'#':'')+escapeName(value.trim());
+      if (selector && selector!=='#') {
+        items=Array.from(root.querySelectorAll(selector));
+        if (root.matches?.(selector)) items.unshift(root);
+      }
     } else items=Array.from(root.querySelectorAll(name));
   }
   if(position===undefined)return items;
@@ -73,7 +78,7 @@ function property(node,name,preserve) {
 }
 
 function css(root,rule,mode) {
-  let selector=rule.replace(/^@css:\s*/iu,'');
+  let selector=rule.replace(/^(?:@css:\s*|@@\s*)/iu,'');
   let field='';
   const terminal=selector.match(/^(.*?)\s*@([a-zA-Z][\w:-]*)$/u);
   if(terminal&&attr.test(terminal[2])) [,selector,field]=terminal;
@@ -103,6 +108,13 @@ function select(root,rule,mode) {
   if(!isNode(root)) {
     const field=rule.replace(/^@json:\s*/iu,'');
     const path=field.startsWith('$')?field:'$.'+field.replace(/^\./u,'');
+    const filter=path.match(/^(.+)\[\?\(@\.([a-z_][\w-]*)\s*={2,3}\s*(?:"([^"\\]*)"|'([^'\\]*)'|(-?\d+(?:\.\d+)?|true|false|null))\)\]$/iu);
+    if (filter) {
+      const [,list,property,double,single,literal]=filter;
+      const expected=literal===undefined?double??single:JSON.parse(literal);
+      return JSONPath({path:list,json:root,eval:false,wrap:true}).flatMap(value=>Array.isArray(value)?
+        value.filter(item=>item&&Object.hasOwn(item,property)&&item[property]===expected):[]);
+    }
     return JSONPath({path,json:root,eval:false,wrap:true});
   }
   if(/^@xpath:|^(?:\.?\/|\.\/)/iu.test(rule))return xpath(root,rule.replace(/^@xpath:\s*/iu,''));

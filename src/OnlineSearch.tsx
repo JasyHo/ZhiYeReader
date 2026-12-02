@@ -77,7 +77,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
         <ul>{result.filter(item=>item.error).map(item=><li key={item.id}>{item.name} · {item.error}</li>)}</ul></details>}
       {!count&&<Empty title="没有找到图书" description="试试完整书名、作者名，或者更换搜索书源。"/>}
       <div className="online-search-results">
-        {result.flatMap(item=>item.books).map(book=><button key={book.sourceId+book.url} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
+        {result.flatMap(item=>item.books).map(book=><button key={book.sourceId+(book.request??book.url)} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
           <span className="online-book-icon"><BookOpen size={22}/></span>
           <span><b>{book.title}</b><small>{[book.author,book.kind,book.lastChapter].filter(Boolean).join(' · ')}</small></span>
           <small className="source-pill">{book.sourceName}</small><ArrowRight size={17}/>
