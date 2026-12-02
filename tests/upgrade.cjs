@@ -66,6 +66,6 @@ async function withRelease(executablePath,profile,fn) {
     console.log('PASS 从 '+fromVersion+' 实际打包版升级到 '+version+'，保留书籍、进度、排版、书签及已有阅读状态');
   } finally {
     const actual=await realpath(profile);
-    if(dirname(actual)===parent && basename(actual).startsWith('zhiye-upgrade-')) await rm(actual,{recursive:true,force:true});
+    if(dirname(actual)===parent && basename(actual).startsWith('zhiye-upgrade-')) await rm(actual,{recursive:true,force:true,maxRetries:10,retryDelay:200});
   }
 })().catch(error=>{console.error(error);process.exitCode=1;});

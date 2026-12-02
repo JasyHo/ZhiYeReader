@@ -18,6 +18,7 @@ async function launch() {
   app=await _electron.launch({args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:join(profile,'profile'),
     ZHIYE_TEST_ORIGIN:origin},timeout:25000});
   page=await app.firstWindow();
+  await page.setViewportSize({width:1320,height:850});
   page.on('pageerror',error=>errors.push(error.message));
   await shown(page.getByRole('heading',{name:'我的书架',exact:true}));
 }
@@ -35,6 +36,18 @@ async function search() {
   await shown(page.locator('.online-search-results button').first());
 }
 
+async function disableSource(name) {
+  const label='启用 '+name;
+  const checkbox=page.getByRole('checkbox',{name:label,exact:true});
+  assert.equal(await checkbox.isChecked(),true);
+  await checkbox.click();
+  // 启停经异步 IPC 持久化，等待 React 回写状态，而非假定点击后立即完成。
+  await page.waitForFunction(label=>{
+    const input=Array.from(document.querySelectorAll('input[type="checkbox"]')).find(el=>el.getAttribute('aria-label')===label);
+    return input&&!input.checked&&!input.disabled;
+  },label);
+}
+
 async function run() {
   parent=await realpath(tmpdir());
   profile=await mkdtemp(join(parent,'zhiye-sources-test-'));
@@ -42,7 +55,7 @@ async function run() {
   const {css,json}=sourceDefinitions(origin);
   await launch();
   await nav('书源管理').click();
-  await page.getByRole('checkbox',{name:'启用 速读谷',exact:true}).uncheck();
+  await disableSource('速读谷');
   await buttons('添加书源').click();
   await modal('添加书源').getByRole('textbox',{name:'书源 JSON'}).fill(JSON.stringify(css));
   await buttons('保存书源',modal('添加书源')).click();
@@ -101,7 +114,7 @@ async function run() {
   console.log('PASS 测试分阶段，跨源搜索、失败隔离、单源筛选、预览和选章下载');
 
   await nav('书源管理').click();
-  await page.getByRole('checkbox',{name:'启用 海湾 CSS',exact:true}).uncheck();
+  await disableSource('海湾 CSS');
   await nav('在线搜书').click();
   await search();
   assert.equal(await page.locator('.online-search-results').getByText('海边的纸船',{exact:true}).count(),0);
