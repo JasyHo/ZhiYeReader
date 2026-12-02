@@ -2,7 +2,7 @@
 
 Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/JasyHo/ZhiYeReader/releases) 下载带版本号的 Windows ZIP，解压后打开 `ZhiYeReader-win32-x64\ZhiYeReader.exe`。需要把程序带到另一台电脑时，复制整个文件夹。
 
-本次归档 1.0.0、1.1.0、1.2.0 的原发布程序。1.4.0 为本地测试版。旧版 Release 的 `archive/*` 标签是二进制归档入口，没有完整旧版前端源码。
+本次归档 1.0.0、1.1.0、1.2.0 的原发布程序。1.4.1 为本地测试版。旧版 Release 的 `archive/*` 标签是二进制归档入口，没有完整旧版前端源码。
 
 [推送、更新和回滚规范](docs/RELEASE_WORKFLOW.md) · [版本清单](docs/releases/index.json) · [更新记录](CHANGELOG.md) · [GitHub 配置与验收](docs/GITHUB_SETUP.md)
 
@@ -17,6 +17,8 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 随软件附带原创短篇《雨停之前》。速读谷导入集成支持作品页、章节页和 TXT 下载页链接。对其他网站，可以尝试具有明确静态目录和正文结构的作品页。只有实际下载完成的章节才能离线打开。
 
 ## 在线搜书与书源管理
+
+项目的 [书源试用目录](book-sources/README.md) 收录了社区快照和可以直接导入的连载验收规则。
 
 1. 打开左侧「在线搜书」，输入书名或作者。可同时查询启用的书源，也可只查一个来源。
 2. 点结果中的作品，预览目录和样章，再选章加入书架。阅读器沿用该书源下载章节和检查更新，已下载内容可以离线打开。
@@ -60,9 +62,10 @@ node tests/smoke-packaged.cjs
 node tests/upgrade.cjs
 ```
 
-1.4.0 会沿用旧版本的本机书库，旧版备份仍可恢复。桌面测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
+1.4.1 会沿用旧版本的本机书库，旧版备份仍可恢复。桌面测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
 
 ```powershell
 node --use-env-proxy tests/live-source.cjs
 node tests/live-web-sources.cjs
+node tests/live-serial-sources.cjs
 ```
