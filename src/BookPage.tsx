@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw, Trash2} from 'lucide-react';
 import {Cover,Dialog,formatSize} from './components';
 import {BookCollections} from './Collections';
@@ -15,6 +15,9 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
   const [title,setTitle]=useState('');
   const [author,setAuthor]=useState('');
   const [tag,setTag]=useState('');
+  const [description,setDescription]=useState('');
+  const [coverFile,setCoverFile]=useState<File>();
+  const metadataAttempted=useRef(false);
   const [source,setSource]=useState('');
   const [sourceOpen,setSourceOpen]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -29,6 +32,12 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
     const timer=window.setInterval(load,1250);
     return()=>{alive=false;clearInterval(timer);};
   },[id]);
+  useEffect(()=>{
+    const book=detail?.book;
+    if(!book||book.source!=='web'||book.description&&book.has_cover||metadataAttempted.current)return;
+    metadataAttempted.current=true;
+    void api.fillBookMetadata(id).catch(()=>{});
+  },[detail?.book,id]);
   async function perform<T>(task:()=>Promise<T>,message?:(result:T)=>string) {
     setBusy(true);setError('');
     try {
@@ -61,7 +70,9 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
       <div className="book-description">
         <p className="book-source">{sourceLabel[book.source]}{book.categories&&' / '+book.categories}</p>
         <h1>{book.title}</h1><p className="byline">{book.author||'作者未填写'}</p>
-        {book.description&&<p className="synopsis">{book.description}</p>}
+        <div className="book-synopsis"><h2>简介</h2>
+          <p className={'synopsis'+(book.description?'':' muted')}>{book.description||'暂无简介，可在「编辑书籍」补充。'}</p>
+        </div>
         <p className="muted">{book.total} 章 · {book.saved} 章已离线 · {formatSize(book.bytes)}</p>
         <p className="chapter-read-count">已读 {book.read_count} / {book.total} 章</p>
         <div className="actions">
@@ -80,7 +91,9 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
         <option value="reading">在读</option><option value="later">待读</option><option value="finished">已读完</option>
       </select></label>
       <button className="plain" onClick={()=>void perform(()=>api.updateBook(id,{pinned:book.pinned?0:1}))}>{book.pinned?'取消置顶':'置顶'}</button>
-      <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
+      <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setDescription(book.description);setCoverFile(undefined);setError('');setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
+      {book.source==='web'&&(!book.description||!book.has_cover)&&<button className="plain" disabled={busy}
+        onClick={()=>void perform(()=>api.fillBookMetadata(id),added=>added?'已补充书籍资料':'该书源没有提供更多可用资料')}>补全书籍资料</button>}
       <button className="plain" disabled={!book.saved} onClick={()=>setExportDialog(true)}>导出</button>
       <button className="plain book-delete" disabled={busy} onClick={()=>{setError('');setConfirmDelete(true);}}><Trash2 size={15}/>删除书籍</button>
       {book.url&&<><button className="plain" onClick={()=>void perform(()=>api.openLink(book.url))}><ExternalLink size={15}/>打开原站</button>
@@ -105,11 +118,19 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
       {list.length>page*70&&<button className="secondary more" onClick={()=>setPage(page+1)}>显示更多章节</button>}
     </section>
     {collectionDialog&&<BookCollections book={id} items={collections} changed={collectionsChanged} close={()=>setCollectionDialog(false)}/>}
-    {edit&&<Dialog title="编辑书籍" close={()=>setEdit(false)}>
+    {edit&&<Dialog title="编辑书籍" close={()=>{if(!busy)setEdit(false);}}>
       <div className="stack"><label className="stack">书名<input value={title} onChange={event=>setTitle(event.target.value)}/></label>
       <label className="stack">作者<input value={author} onChange={event=>setAuthor(event.target.value)}/></label>
-      <label className="stack">分类<input value={tag} onChange={event=>setTag(event.target.value)}/></label></div>
-      <div className="dialog-actions"><button className="primary" disabled={busy||!title.trim()} onClick={()=>{setEdit(false);void perform(()=>api.updateBook(id,{title,author,categories:tag}),()=> '已保存书籍信息');}}>保存</button></div>
+      <label className="stack">分类<input value={tag} onChange={event=>setTag(event.target.value)}/></label>
+      <label className="stack">简介<textarea rows={4} maxLength={2000} value={description} onChange={event=>setDescription(event.target.value)}/></label>
+      <label className="stack">更换封面<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={event=>setCoverFile(event.target.files?.[0])}/></label>
+      {error&&<p className="error" role="alert">{error}</p>}</div>
+      <div className="dialog-actions"><button className="primary" disabled={busy||!title.trim()} onClick={()=>void perform(async()=>{
+        if(coverFile&&coverFile.size>2*1024*1024)throw new Error('封面文件超过 2 MB。');
+        const image=coverFile?new Uint8Array(await coverFile.arrayBuffer()):undefined;
+        await api.updateBook(id,{title,author,categories:tag,description},image);
+        setEdit(false);
+      },()=> '已保存书籍信息')}>保存</button></div>
     </Dialog>}
     {sourceOpen&&<Dialog title="备用书源" close={()=>setSourceOpen(false)}>
       <p className="muted">当前来源</p><p className="break">{book.url}</p>

@@ -3,6 +3,7 @@ const iconv=require('iconv-lite');
 const JSON5=require('json5');
 const { inputUrl,getCatalog,fetchChapter }=require('./sources.cjs');
 const { pageContext,rows,field,paragraphs,javascript }=require('./source-rules.cjs');
+const { coverAddress,descriptionText }=require('./book-metadata.cjs');
 
 const { inspectWebsite } = require('./website-source.cjs');
 const { decodeSources, sourceList, readSourceLink, SOURCE_BATCH_LIMIT } = require('./source-link.cjs');
@@ -224,7 +225,8 @@ async function searchSource(entry,key,page,fetchPage) {
       if(unique.has(locator))continue;
       unique.add(locator);
       results.push({title,author:fieldOr(item,rule.author),kind:fieldOr(item,rule.kind).replace(/\s*\n\s*/gu,' · '),
-        lastChapter:fieldOr(item,rule.lastChapter),url:spec.url,request,sourceId:entry.id,sourceName:definition.bookSourceName});
+        lastChapter:fieldOr(item,rule.lastChapter),description:descriptionText(fieldOr(item,rule.intro)),
+        coverUrl:coverAddress(fieldOr(item,rule.coverUrl),base),url:spec.url,request,sourceId:entry.id,sourceName:definition.bookSourceName});
     }
     return results;
   });
@@ -246,8 +248,8 @@ async function searchSource(entry,key,page,fetchPage) {
   }
 }
 
-async function sourceCatalog(entry,result,fetchPage) {
-  if(entry.id===DEFAULT_ID)return {...await getCatalog(result.url,fetchPage),sourceId:entry.id};
+async function sourceCatalog(entry,result,fetchPage,metadataOnly=false) {
+  if(entry.id===DEFAULT_ID)return {...await getCatalog(result.url,fetchPage,metadataOnly),sourceId:entry.id};
   const raw=usableSource(entry.definition);
   const infoRule=raw.ruleBookInfo??{};
   const tocRule=raw.ruleToc;
@@ -264,13 +266,28 @@ async function sourceCatalog(entry,result,fetchPage) {
   });
   const info=await parsePage(request,fetchPage,(page,url)=>{
     const root=infoRule.init?rows(page,infoRule.init)[0]??page:page;
-    const toc=linkSpecs(root,infoRule.tocUrl,url,result.url)[0];
+    const html=page?.nodeType===9;
+    const fallback=rule=>html?fieldOr(page,rule):'';
+    const description=descriptionText(fieldOr(root,infoRule.intro)||result.description||
+      fallback('meta[property="og:novel:description"]@content||meta[property="og:description"]@content||meta[name="description"]@content||.intro@html||#intro@html'));
+    const coverUrl=coverAddress(fieldOr(root,infoRule.coverUrl),url)||coverAddress(result.coverUrl,url)||
+      coverAddress(fallback('meta[property="og:image"]@content||meta[name="twitter:image"]@content||img.book-cover@src||.book-cover img@src||#fmimg img@src'),url);
+    const coverPage=!coverUrl&&usesZhenhunAdapter(entry.definition)?
+      coverAddress(fallback('.excerpts article a[title$="简介"]@href'),url):'';
+    const toc=metadataOnly?null:linkSpecs(root,infoRule.tocUrl,url,result.url)[0];
     return {url,title:fieldOr(root,infoRule.name)||result.title||field(root,root?.nodeType?'h1@text':'name'),
       author:fieldOr(root,infoRule.author)||result.author||'',
       categories:fieldOr(root,infoRule.kind)||result.kind||'',
-      description:fieldOr(root,infoRule.intro).slice(0,800),
-      toc, initial:toc?null:parseToc(page,url)};
+      description,coverUrl,coverPage,toc,initial:metadataOnly||toc?null:parseToc(page,url)};
   });
+  if(info.coverPage&&new URL(info.coverPage).origin===new URL(raw.bookSourceUrl).origin) {
+    try {
+      info.coverUrl=await parsePage({url:info.coverPage,timeout:5000},fetchPage,(root,base)=>
+        coverAddress(fieldOr(root,'article.article-content .wp-caption img@src'),base));
+    } catch { /* The public catalog can be read even when artwork is unavailable. */ }
+  }
+  const details={title:info.title,author:info.author,categories:info.categories,description:info.description,coverUrl:info.coverUrl};
+  if(metadataOnly)return details;
   const seen=new Set(), chapterUrls=new Set(),chapters=[];
   const next=[];
   function append(parsed) {
@@ -295,8 +312,7 @@ async function sourceCatalog(entry,result,fetchPage) {
   if(String(tocRule.chapterList).startsWith('-'))chapters.reverse();
   if(!info.title||!chapters.length)throw new Error('没有解析到书名或章节目录。');
   const suffix=reference?'#post-'+createHash('sha256').update(reference).digest('hex'):'';
-  return {title:info.title,author:info.author,categories:info.categories,description:info.description,
-    source:'web',sourceId:entry.id,sourceRequest:reference,url:reference?chapters[0].url:info.url,key:'web:'+info.url+suffix,chapters};
+  return {...details,source:'web',sourceId:entry.id,sourceRequest:reference,url:reference?chapters[0].url:info.url,key:'web:'+info.url+suffix,chapters};
 }
 
 async function sourceChapter(entry,value,fetchPage,nextChapter) {
@@ -560,17 +576,17 @@ class SourceRegistry {
       url.pathname.startsWith(inputUrl(item.definition.bookSourceUrl).pathname));
   }
 
-  catalog(result) {return sourceCatalog(this.one(result.sourceId,true),result,this.fetchPage);}
+  catalog(result,metadataOnly=false) {return sourceCatalog(this.one(result.sourceId,true),result,this.fetchPage,metadataOnly);}
 
-  catalogForBook(book) {
+  catalogForBook(book,metadataOnly=false) {
     const id=this.library.getSetting('source-for-book:'+book.id,null);
     if (id && typeof id === 'object') {
       if(id.request&&id.id)return this.catalog({sourceId:id.id,request:id.request,url:requestSpec(id.request,book.url).url,
-        title:book.title,author:book.author,kind:book.categories});
-      return sourceCatalog({id:'website',definition:id},book,this.fetchPage);
+        title:book.title,author:book.author,kind:book.categories},metadataOnly);
+      return sourceCatalog({id:'website',definition:id},book,this.fetchPage,metadataOnly);
     }
-    if(!id)return isDefault(book.url)?this.catalog({sourceId:DEFAULT_ID,url:book.url}):getCatalog(book.url,this.fetchPage);
-    return this.catalog({sourceId:id,url:book.url,title:book.title,author:book.author,kind:book.categories});
+    if(!id)return isDefault(book.url)?this.catalog({sourceId:DEFAULT_ID,url:book.url},metadataOnly):getCatalog(book.url,this.fetchPage,metadataOnly);
+    return this.catalog({sourceId:id,url:book.url,title:book.title,author:book.author,kind:book.categories},metadataOnly);
   }
 
   catalogForUrl(value) {

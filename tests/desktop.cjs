@@ -3,7 +3,7 @@ const { mkdtemp, mkdir, writeFile, readFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { _electron } = require('playwright');
-const { novelFixture } = require('./fixture.cjs');
+const { novelFixture,coverPng } = require('./fixture.cjs');
 const { parseEpub } = require('../desktop/epub.cjs');
 
 const root=resolve(__dirname,'..');
@@ -115,8 +115,12 @@ async function run() {
   await button('编辑书籍').click();
   dialog=page.getByRole('dialog',{name:'编辑书籍'});
   await dialog.getByRole('textbox',{name:'分类'}).fill('测试分类');
+  await dialog.getByRole('textbox',{name:'简介'}).fill('手动填写的本地书简介。');
+  await dialog.locator('input[type=file]').setInputFiles({name:'封面.png',mimeType:'image/png',buffer:coverPng});
   await button('保存',dialog).click();
   await visible(page.getByText('本地 TXT / 测试分类',{exact:true}));
+  await visible(page.getByText('手动填写的本地书简介。',{exact:true}));
+  await waitFor(()=>page.locator('.book-hero img').evaluateAll(images=>images.some(img=>img.naturalWidth>0)),'local cover decoded');
   await button('置顶').click();
   await visible(button('取消置顶'));
   await page.locator('.book-tools').getByRole('combobox',{name:'阅读状态'}).selectOption('later');
@@ -246,6 +250,14 @@ async function run() {
 
   await openWeb(origin+'/novel',2);
   await visible(page.getByText(/3 章 · 2 章已离线/u));
+  await visible(page.getByText('暂无简介，可在「编辑书籍」补充。',{exact:true}));
+  web.state.metadata=true;
+  await button('返回').click();
+  await button('全部').click();
+  await button('打开作品 离线演示小说').click();
+  await visible(page.locator('.book-synopsis').getByText(/这是原站简介。/u));
+  await waitFor(()=>page.locator('.book-hero img').evaluateAll(images=>images.some(img=>img.naturalWidth>0)),'web cover auto-filled');
+  await page.screenshot({path:join(outputs,'book-details.png')});
   web.state.count=4;
   await button('检查更新').click();
   await visible(page.getByText('新增 1 章',{exact:true}));
@@ -315,6 +327,14 @@ async function run() {
   assert.ok(Math.abs((await selectedParagraph())-chapterPosition)<=1,'resume after process restart');
   assert.match((await page.locator('.reader').getAttribute('class')),/theme-green/u);
   log('关闭程序并停止书源，重启后离线读网页书并恢复 TXT 段落、主题');
+  const artwork=await page.evaluate(async()=>{
+    const books=await window.readerApi.books();
+    return Promise.all(books.filter(book=>['离线演示小说','测试长篇'].includes(book.title)).map(async book=>
+      ({description:book.description,image:await window.readerApi.bookCover(book.id)})));
+  });
+  assert.equal(artwork.length,2);
+  assert.ok(artwork.every(item=>item.description&&item.image.startsWith('data:image/png;base64,')));
+  log('网络书自动补全、TXT 手动封面简介、停站重启后元数据可离线读取');
 
   const anchorBeforeSwitch=await selectedParagraph();
   await button('阅读设置').click();
@@ -458,22 +478,22 @@ async function run() {
   await button('完成',dialog).click();
   await visible(button('打开作品 拖入-归来'));
   log('多文件选择、从文件夹和拖拽批量导入，按文件处理重复与损坏');
-  await button('打开作品 拖入-归来').click();
+  await button('打开作品 第一本').click();
   await button('开始阅读').click();
   await visible(page.locator('.reader-article h1'));
   await leaveReader();
-  await visible(button('关闭 拖入-归来 标签'));
+  await visible(button('关闭 第一本 标签'));
   await button('删除书籍').click();
   let deletion=page.getByRole('dialog',{name:'删除书籍'});
   await button('取消',deletion).click();
-  await visible(page.getByRole('heading',{name:'拖入-归来',exact:true}));
+  await visible(page.getByRole('heading',{name:'第一本',exact:true}));
   await button('删除书籍').click();
   deletion=page.getByRole('dialog',{name:'删除书籍'});
   await button('确认删除',deletion).click();
   await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
-  await waitFor(async()=>await button('打开作品 拖入-归来').count()===0,'book deletion');
-  assert.equal(await button('关闭 拖入-归来 标签').count(),0);
-  assert.equal(await page.evaluate(async()=>!(await window.readerApi.books()).some(book=>book.title==='拖入-归来')),true);
+  await waitFor(async()=>await button('打开作品 第一本').count()===0,'book deletion');
+  assert.equal(await button('关闭 第一本 标签').count(),0);
+  assert.equal(await page.evaluate(async()=>!(await window.readerApi.books()).some(book=>book.title==='第一本')),true);
   assert.equal(await readFile(join(batchFolder,'第一本.txt'),'utf8'),'批量导入的原创正文。');
   log('详情取消及确认删除、清理阅读标签、原始文件保留');
   assert.deepEqual(failures,[]);

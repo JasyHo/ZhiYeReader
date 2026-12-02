@@ -8,7 +8,8 @@ const { Library, validStyle } = require('../desktop/store.cjs');
 const { createFetcher, getCatalog, fetchChapter, localAddress, inputUrl } = require('../desktop/sources.cjs');
 const { Downloads } = require('../desktop/downloads.cjs');
 const { parseEpub, makeEpub } = require('../desktop/epub.cjs');
-const { novelFixture } = require('./fixture.cjs');
+const { novelFixture,coverPng } = require('./fixture.cjs');
+const { zipSync,unzipSync,strToU8,strFromU8 } = require('fflate');
 const { sampleBook } = require('../desktop/sample.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 const { readBook,booksInFolder } = require('../desktop/local-import.cjs');
@@ -265,4 +266,28 @@ test('备用书源：按唯一标题保留章节身份、已保存正文、进�
   assert.deepEqual(database.chapter(chapters[0].id).paragraphs,['缓存正文。']);
   assert.equal(database.marks(id)[0].note,'书签');
   assert.equal(moved.editions[0].url,origin+'/novel');
+});
+
+
+test('EPUB 原封面与简介可导入、备份恢复，自动补全保留手动编辑',t=>{
+  const files=unzipSync(makeEpub({title:'有封面的书'},[{title:'第一章',paragraphs:['用于测试的正文。']}]));
+  const packagePath='EPUB/book.opf';
+  const packageXml=strFromU8(files[packagePath])
+    .replace('</metadata>','<dc:description>书籍原简介。</dc:description></metadata>')
+    .replace('</manifest>','<item id="cover" href="assets/cover.png" media-type="image/png" properties="cover-image"/></manifest>');
+  files[packagePath]=strToU8(packageXml);
+  files['EPUB/assets/cover.png']=coverPng;
+  const manifest=parseEpub(zipSync(files),'');
+  assert.equal(manifest.description,'书籍原简介。');
+  assert.equal(manifest.cover,'data:image/png;base64,'+coverPng.toString('base64'));
+  const {database}=testDatabase(t);
+  const {id}=database.add(manifest);
+  database.updateBook(id,{description:'手动校对后的简介。'});
+  database.fillBookMetadata(id,{description:'过期简介。',cover:'不会替换已有封面'});
+  database.restore(database.backup());
+  assert.equal(database.detail(id).book.has_cover,1);
+  assert.equal(database.detail(id).book.description,'手动校对后的简介。');
+  assert.equal(database.bookCover(id),manifest.cover);
+  assert.equal(database.deleteBook(id),true);
+  assert.equal(database.bookCover(id),'');
 });

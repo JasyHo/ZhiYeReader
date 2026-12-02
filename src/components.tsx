@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, X } from 'lucide-react';
-import { sourceLabel, type Book, type Style } from './types';
+import { api, sourceLabel, type Book, type Style } from './types';
 
 const coverStyles = ['river','slate','fern','umber','plum'];
 const themes = [
@@ -8,11 +8,20 @@ const themes = [
 ] as const;
 
 export function Cover({book, large = false}: {book: Book; large?: boolean}) {
+  const [image,setImage]=useState<{id:string;src:string}>();
+  useEffect(()=>{
+    if(!book.has_cover)return;
+    let active=true;
+    void api.bookCover(book.id).then(src=>{if(active)setImage({id:book.id,src});}).catch(()=>{});
+    return()=>{active=false;};
+  },[book.id,book.has_cover,book.updated]);
+  const src=book.has_cover&&image?.id===book.id?image.src:'';
   const index = Array.from(book.title).reduce((sum, letter) => sum + (letter.codePointAt(0) ?? 0),0);
   const palette = book.source === 'sample' ? 'river' : coverStyles[index % coverStyles.length];
   return <div className={'cover cover-' + palette + (large ? ' cover-large' : '')} aria-hidden="true">
     <div className="cover-orbit" /><span className="cover-name">{book.title}</span>
     <small>{book.author || sourceLabel[book.source]}</small>
+    {src&&<img className="cover-image" src={src} alt="" decoding="async" onError={()=>setImage(undefined)}/>}
   </div>;
 }
 

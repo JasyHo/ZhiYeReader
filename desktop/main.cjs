@@ -8,6 +8,7 @@ const { localBook, readBook, booksInFolder } = require('./local-import.cjs');
 const { makeEpub } = require('./epub.cjs');
 const { sampleBook } = require('./sample.cjs');
 const { createFetcher, inputUrl } = require('./sources.cjs');
+const { coverData, fetchCover } = require('./book-metadata.cjs');
 const { Downloads } = require('./downloads.cjs');
 const { discover } = require('./discover.cjs');
 const { SourceRegistry, DEFAULT_ID } = require('./book-sources.cjs');
@@ -41,6 +42,7 @@ async function preview(manifest, sample, definition) {
   const token = randomUUID();
   pending.set(token, manifest);
   if (pending.size > 10) pending.delete(pending.keys().next().value);
+  const cover=fetchCover(manifest.coverUrl,fetchHtml);
   const first = manifest.chapters[0];
   let paragraphs = sample || first.paragraphs || [];
   let warning = '';
@@ -48,6 +50,7 @@ async function preview(manifest, sample, definition) {
     try { paragraphs = (await sourceRegistry.chapter({sourceId:manifest.sourceId,url:first.url,nextUrl:manifest.chapters[1]?.url})).paragraphs; }
     catch (error) { warning = '首章预览失败：' + error.message; }
   }
+  manifest.cover||=await cover;
   return {
     token, title: manifest.title, author: manifest.author, source: manifest.source, url: manifest.url,
     description: manifest.description, warning,
@@ -148,7 +151,19 @@ function handlers() {
     detail: id => library.detail(id),
     deleteBook: id => library.deleteBook(id),
     sample: () => library.add(sampleBook()),
-    updateBook: (id, changes) => library.updateBook(id, changes),
+    bookCover: id => library.bookCover(id),
+    fillBookMetadata: async id => {
+      const {book}=library.detail(id);
+      if(book.source!=='web'||book.description&&book.has_cover)return false;
+      const details=await sourceRegistry.catalogForBook(book,true);
+      const cover=book.has_cover?'':await fetchCover(details.coverUrl,fetchHtml);
+      return library.transaction(()=>library.fillBookMetadata(id,{description:details.description,cover}));
+    },
+    updateBook: (id,changes,image) => {
+      const cover=coverData(image);
+      if(image&&!cover)throw new Error('封面请选择 2 MB 以内的 JPG、PNG、WebP 或 GIF 图片。');
+      return library.updateBook(id,changes,cover);
+    },
     choose: async () => {
       const result=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],filters:[{name:'电子书',extensions:['txt','epub']}]});
       if (result.canceled||!result.filePaths.length) return null;

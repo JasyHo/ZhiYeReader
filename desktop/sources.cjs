@@ -2,6 +2,7 @@ const { load } = require('cheerio');
 const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
 const { extractParagraphs } = require('./content.cjs');
+const { coverAddress,descriptionText } = require('./book-metadata.cjs');
 
 const MAX_HTML = 5 * 1024 * 1024;
 
@@ -60,9 +61,12 @@ function createFetcher({ localOrigin, request = fetch } = {}) {
         throw new Error('书源返回 HTTP ' + response.status + '。');
       }
       const mime = response.headers.get('content-type') || '';
-      if (!/html|xml|json|text\/plain|^$/i.test(mime) && !(options.sourceFile && /application\/(?:octet-stream|x-download)/iu.test(mime))) {
+      const isPage=/html|xml|json|text\/plain|^$/iu.test(mime)||options.sourceFile&&/application\/(?:octet-stream|x-download)/iu.test(mime);
+      const isImage=/^(?:image\/(?:png|jpeg|gif|webp)|application\/octet-stream)(?:\s*;|$)/iu.test(mime)||!mime;
+      if (options.image ? !isImage : !isPage) {
         await response.body?.cancel();
-        throw new Error(options.sourceFile ? '该链接没有返回书源文件。' : '该地址没有返回网页，请粘贴小说目录链接。');
+        throw new Error(options.image?'该地址没有返回支持的封面格式。':
+          options.sourceFile?'该链接没有返回书源文件。':'该地址没有返回网页，请粘贴小说目录链接。');
       }
       const reader = response.body.getReader();
       const chunks = [];
@@ -72,13 +76,15 @@ function createFetcher({ localOrigin, request = fetch } = {}) {
           const { value: data, done } = await reader.read();
           if (done) break;
           size += data.byteLength;
-          if (size > (options.maxBytes ?? MAX_HTML)) throw new Error(options.sourceFile ? '书源 JSON 超过 32 MB。' : '网页超过 5 MB，请使用章节目录页。');
+          if (size > (options.maxBytes ?? MAX_HTML)) throw new Error(options.image?'封面文件超过 2 MB。':
+            options.sourceFile?'书源 JSON 超过 32 MB。':'网页超过 5 MB，请使用章节目录页。');
           chunks.push(Buffer.from(data));
         }
       } finally {
         await reader.cancel().catch(() => {});
       }
       const body = Buffer.concat(chunks);
+      if(options.image)return {bytes:body,url:url.href,mime};
       const charset = (mime.match(/charset\s*=\s*["']?([\w-]+)/i) ||
         body.subarray(0, 4096).toString('latin1').match(/charset\s*=\s*["']?([\w-]+)/i))?.[1];
       let encoding = charset || options.encoding || 'utf-8';
@@ -112,7 +118,7 @@ function chapterLinks($, selector, base, accept = () => true) {
 
 function isSudu(url) { return /^(?:www\.)?suduguu\.com$/iu.test(url.hostname); }
 
-async function getCatalog(value, fetchHtml) {
+async function getCatalog(value, fetchHtml, metadataOnly=false) {
   let starting = inputUrl(value);
   if (isSudu(starting)) {
     const id = starting.pathname.match(/^\/(\d+)(?:\/|$)/u)?.[1] ||
@@ -129,14 +135,19 @@ async function getCatalog(value, fetchHtml) {
   const author = meta('og:novel:author') || $('.itemtxt a, [rel=author], .author').toArray()
     .map(node => $(node).text().trim()).find(text => /^作者[:：]/u.test(text))?.replace(/^作者[:：]\s*/u, '') || '';
   const categories = meta('og:novel:category') || $('.itemtxt p span').last().text().trim();
-  const description = meta('og:description') || $('meta[name=description]').attr('content') ||
-    $('.intro, #intro, .description').first().text().trim();
+  const description = descriptionText(meta('og:novel:description')||meta('og:description')||$('meta[name=description]').attr('content')||
+    $('.intro, #intro, .description').first().html());
+  const cover=$('#fmimg img, img.book-cover, .book-cover img, .item .img img, .item img').first();
+  const coverUrl=coverAddress(meta('og:image')||$('meta[name="twitter:image"]').attr('content')||
+    cover.attr('data-src')||cover.attr('src'),url);
+  const details={title,author,categories,description,coverUrl};
+  if(metadataOnly)return details;
   const volume = new URL(url).pathname.match(/^\/(\d+)\//u)?.[1];
   const chapters = sudu
     ? chapterLinks($, '#list a[href]', url, item => new RegExp('^/' + volume + '/\\d+\\.html$').test(item.pathname))
     : chapterLinks($, '#list a[href], #chapters a[href], .chapter-list a[href], .catalog a[href], [data-chapters] a[href]', url);
   if (!title || !chapters.length) throw new Error('没有识别到章节目录。请尝试小说的目录页。');
-  return { title, author, categories, description: description.trim().slice(0, 800), source: 'web',
+  return { ...details, source: 'web',
     url, key: 'web:' + url, chapters };
 }
 

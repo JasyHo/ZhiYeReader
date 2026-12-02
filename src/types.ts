@@ -2,7 +2,7 @@ import type { ReadingScript } from '../shared/chinese.mjs';
 
 export type SourceTest = {when:number;title:string;ok:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
 export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;warning:string;checked:SourceTest|null};
-export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;url:string;request?:string;sourceId:string;sourceName:string};
+export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;description?:string;coverUrl?:string;url:string;request?:string;sourceId:string;sourceName:string};
 export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[]};
 export type WebSearchResult = {title:string;snippet:string;url:string;host:string};
 export type SourceChange = {changed:number;blocked:number;items:SourceItem[]};
@@ -14,7 +14,7 @@ export type Font = 'song' | 'hei' | 'kai' | 'system';
 export type Style = { font: Font; size: number; line: number; gap: number; indent: boolean; width: number; theme: Theme; mode: 'scroll' | 'page'; script: ReadingScript; scrollSpeed: number };
 export type Anchor = { paragraph: number; offset: number; percent: number };
 export type Position = Anchor & { chapter_id: string; updated: number };
-export type Book = { id: string; title: string; author: string; categories: string; description: string; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
+export type Book = { id: string; title: string; author: string; categories: string; description: string; has_cover: number; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null };
 export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
 export type ReadChapter = { id: string; title: string; paragraphs: string[] | null; state: Chapter['state'] };
@@ -25,7 +25,7 @@ export type Match = { chapterId: string; title: string; paragraph: number; offse
 export type JobAction = 'pause' | 'resume' | 'retry' | 'clear';
 export type Job = { chapter_id: string; book_id: string; book_title: string; title: string; state: 'running' | 'queued' | 'paused' | 'failed' | 'done'; error: string };
 type SavedStyle = { style: Style; own: boolean };
-type BookEdit = Partial<Pick<Book,'title' | 'author' | 'categories' | 'state' | 'pinned'>>;
+type BookEdit = Partial<Pick<Book,'title' | 'author' | 'categories' | 'description' | 'state' | 'pinned'>>;
 type SavedBook = { id: string; added: number; existing: boolean };
 
 interface ReaderApi {
@@ -58,7 +58,9 @@ interface ReaderApi {
   detail(id: string): Promise<Detail>;
   deleteBook(id:string):Promise<boolean>;
   sample(): Promise<SavedBook>;
-  updateBook(id: string, changes: BookEdit): Promise<Detail>;
+  updateBook(id: string, changes: BookEdit, cover?:Uint8Array): Promise<Detail>;
+  bookCover(id:string): Promise<string>;
+  fillBookMetadata(id:string): Promise<boolean>;
   choose(): Promise<{kind:'single';preview:Preview} | PickedBatch | null>;
   chooseFolder(): Promise<PickedBatch|null>;
   importPicked(token:string,index:number):Promise<SavedBook>;

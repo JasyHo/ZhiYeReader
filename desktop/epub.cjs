@@ -3,6 +3,7 @@ const { load } = require('cheerio');
 const { posix } = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { htmlParagraphs } = require('./content.cjs');
+const { coverData,descriptionText,MAX_COVER_BYTES } = require('./book-metadata.cjs');
 
 function epubPath(base, href) {
   if (!href || /^(?:[a-z]+:|\/)/i.test(href)) return '';
@@ -14,7 +15,8 @@ function parseEpub(data, fallback) {
   const entries = unzipSync(data, { filter(entry) {
     expanded += entry.originalSize;
     if (expanded > 96 * 1024 * 1024) throw new Error('EPUB 解压体积超过 96 MB。');
-    return /\.(?:xml|opf|x?html?|htm)$/iu.test(entry.name);
+    return /\.(?:xml|opf|x?html?|htm)$/iu.test(entry.name)||
+      entry.originalSize<=MAX_COVER_BYTES&&/\.(?:jpe?g|png|gif|webp)$/iu.test(entry.name);
   } });
   const get = name => entries[name] ? strFromU8(entries[name]) : '';
   const container = load(get('META-INF/container.xml'), { xml: true });
@@ -24,6 +26,9 @@ function parseEpub(data, fallback) {
   const metadata = name => $('metadata').children().filter((_, el) => el.name.split(':').at(-1) === name).first().text().trim();
   const manifest = new Map();
   $('manifest item').each((_, el) => { manifest.set($(el).attr('id'), $(el).attr('href')); });
+  const coverId=$('metadata meta[name="cover"]').first().attr('content');
+  const coverHref=$('manifest item[properties~="cover-image"]').first().attr('href')||manifest.get(coverId);
+  const cover=coverData(entries[epubPath(opf,coverHref)]);
   const chapters = $('spine itemref').toArray().flatMap((node, index) => {
     const path = epubPath(opf, manifest.get($(node).attr('idref')));
     const html = get(path);
@@ -36,7 +41,7 @@ function parseEpub(data, fallback) {
   });
   if (!chapters.length) throw new Error('EPUB 没有可读章节。');
   return { title: metadata('title') || fallback, author: metadata('creator'), categories: metadata('subject'),
-    description: metadata('description'), source: 'epub', url: '',
+    description:descriptionText(metadata('description')),cover,source:'epub',url:'',
     key: 'epub:' + createHash('sha256').update(data).digest('hex'), chapters };
 }
 

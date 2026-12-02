@@ -83,6 +83,7 @@ class Library {
       const source = manifest.sourceId && manifest.sourceRequest ? {id:manifest.sourceId,request:manifest.sourceRequest} :
         manifest.sourceId || manifest.sourceDefinition;
       if (source && !this.getSetting(sourceKey,null)) this.putSetting(sourceKey,source);
+      this.fillBookMetadata(id,manifest);
       const changed = this.addChapters(id, manifest.chapters);
       if (changed) this.run('UPDATE books SET updated=? WHERE id=?', now, id);
       return { id, added: changed, existing: Boolean(existing) };
@@ -105,7 +106,7 @@ class Library {
   }
 
   books() {
-    return this.all("SELECT b.*, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
+    return this.all("SELECT b.*, EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
   }
 
   detail(id) {
@@ -208,15 +209,34 @@ class Library {
     });
   }
 
-  updateBook(id, fields) {
+  bookCover(id) {
+    const cover=this.getSetting('cover-for-book:'+id,'');
+    return typeof cover==='string'&&/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/iu.test(cover)?cover:'';
+  }
+
+  fillBookMetadata(id, {description,cover}) {
+    const book=this.get('SELECT description FROM books WHERE id=?',id);
+    if(!book)return false;
+    const addDescription=Boolean(description&&!book.description);
+    const addCover=Boolean(cover&&!this.bookCover(id));
+    if(addCover)this.putSetting('cover-for-book:'+id,cover);
+    if(addCover||addDescription)this.run('UPDATE books SET description=?,updated=? WHERE id=?',
+      addDescription?description:book.description,Date.now(),id);
+    return addCover||addDescription;
+  }
+
+  updateBook(id, fields, cover='') {
     const book = this.detail(id).book;
     const title = String(fields.title ?? book.title).trim().slice(0,160);
     if (!title) throw new Error('书名不能为空。');
     const state = ['reading','later','finished'].includes(fields.state) ? fields.state : book.state;
-    this.run('UPDATE books SET title=?,author=?,categories=?,state=?,pinned=? WHERE id=?', title,
-      String(fields.author ?? book.author).trim().slice(0,120),
-      String(fields.categories ?? book.categories).trim().slice(0,120), state,
-      fields.pinned === undefined ? book.pinned : Number(Boolean(fields.pinned)), id);
+    this.transaction(()=>{
+      this.run('UPDATE books SET title=?,author=?,categories=?,description=?,state=?,pinned=?,updated=? WHERE id=?',title,
+        String(fields.author??book.author).trim().slice(0,120),String(fields.categories??book.categories).trim().slice(0,120),
+        String(fields.description??book.description).trim().slice(0,2000),state,
+        fields.pinned===undefined?book.pinned:Number(Boolean(fields.pinned)),cover?Date.now():book.updated,id);
+      if(cover)this.putSetting('cover-for-book:'+id,cover);
+    });
     return this.detail(id);
   }
 

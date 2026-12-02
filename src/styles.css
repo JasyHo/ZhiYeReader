@@ -155,6 +155,7 @@ label { line-height: 1.45; }
 .cover-fern { --cover: #35645f; }
 .cover-umber { --cover: #80554c; }
 .cover-plum { --cover: #685079; }
+.cover-image { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .cover-orbit { position: absolute; z-index: -1; width: 120%; height: 80%; border: 1px solid #f3f7ff6e; border-radius: 47%; right: -35%; top: 34%; box-shadow: 0 0 0 13px #fff1,0 0 0 24px #fff1; transform: rotate(-36deg); }
 .cover-name { font-family: SimSun,"Noto Serif CJK SC",serif; font-size: clamp(15px,2vw,25px); font-weight: 750; line-height: 1.27; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow:hidden; }
 .cover small { color: #f4f5ff; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -222,7 +223,8 @@ label { line-height: 1.45; }
 .book-description h1 { overflow-wrap: anywhere; }
 .book-source { margin: 3px 0 8px; color: var(--accent); font-weight: 650; font-size: 12px; }
 .byline { margin: 8px 0 12px; font-size: 14px; }
-.synopsis { max-width: 650px; line-height: 1.7; font-size: 14px; margin-bottom: 10px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow:hidden; }
+.book-synopsis h2 { font-size:14px; margin:12px 0 4px; }
+.synopsis { max-width:650px; line-height:1.7; font-size:14px; margin-bottom:10px; white-space:pre-line; overflow-wrap:anywhere; }
 .book-description > .muted { font-size: 13px; margin-bottom: 11px; }
 .book-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 9px 0; border-block: 1px solid var(--line); }
 .book-tools label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
