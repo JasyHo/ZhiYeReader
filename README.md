@@ -15,7 +15,7 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 - 阅读目录可调宽度、定位当前章并显示章节字数和下载状态。网络小说默认预加载后续两章，可以调整为一至三章或关闭。
 - 阅读背景可以使用本地图片。退出时会先保存阅读位置与设置，方便下次续读。
 
-试用前请在设置中导出书库备份，再将 ZIP 解压到新目录。具体功能、已知兼容范围和实测结果见[试用版更新记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/CHANGELOG.md)和[验收记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/TESTING.md)。
+试用前请在设置中导出书库备份。下载试用版附件 `ZhiYeReader-1.5.0-search-trial-86abfd1-win32-x64.zip`，核对同名 SHA-256 校验文件后解压到新目录。具体功能、已知兼容范围和实测结果见[试用版更新记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/CHANGELOG.md)和[验收记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/TESTING.md)。
 
 1.0.0、1.1.0 和 1.2.0 提供原 Windows 程序归档。需要运行旧版时，请下载 Release 附件里带版本号的程序 ZIP。
 
