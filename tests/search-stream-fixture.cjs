@@ -1,7 +1,7 @@
 const {createServer}=require('node:http');
 
 function searchStreamFixture() {
-  const state={hold:new Set(),fail:new Set(),requests:[],aborted:[]};
+  const state={hold:new Set(),fail:new Set(),requests:[],aborted:[],books:new Map()};
   const pending=[];
   const server=createServer((request,response)=>{
     const url=new URL(request.url,'http://localhost');
@@ -21,7 +21,7 @@ function searchStreamFixture() {
       if(response.destroyed)return;
       response.setHeader('Content-Type','application/json');
       if(state.fail.has(name)) {response.statusCode=503;response.end('{}');return;}
-      response.end(JSON.stringify({books:[{title:keyword+' · '+name,url:'/book/'+name}]}));
+      response.end(JSON.stringify({books:state.books.get(name+':'+keyword)??[{title:keyword+' · '+name,url:'/book/'+name}]}));
     };
     if(state.hold.has(name))pending.push({name,keyword,send});else send();
   });
@@ -38,7 +38,7 @@ function searchStreamFixture() {
 function streamSource(origin,name) {
   return {bookSourceName:name,bookSourceUrl:origin+'/'+name+'/',bookSourceType:0,enabled:true,
     searchUrl:'/search/'+name+'?q={{key}}&page={{page}}',
-    ruleSearch:{bookList:'$.books[*]',name:'title',bookUrl:'url'},
+    ruleSearch:{bookList:'$.books[*]',name:'title',author:'author',lastChapter:'lastChapter',bookUrl:'url'},
     ruleBookInfo:{name:'title'},ruleToc:{chapterList:'$.chapters[*]',chapterName:'title',chapterUrl:'url'},ruleContent:{content:'content'}};
 }
 

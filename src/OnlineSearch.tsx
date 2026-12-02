@@ -1,28 +1,46 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight, BookOpen, Globe, Search} from 'lucide-react';
 import {Empty} from './components';
+import {groupBooks,rankBooks} from '../shared/search.mjs';
+import {recallSearch,rememberSearch,searchHistory,saveHistory,type SearchScene} from './search-session';
 import {api,errorText,type Preview,type SearchSourceResult,type SourceItem,type SourceResult,type WebSearchResult} from './types';
 
 export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;manage:()=>void}) {
-  const [keyword,setKeyword]=useState('');
-  const [sourceId,setSourceId]=useState('');
+  const [saved]=useState(recallSearch);
+  const [keyword,setKeyword]=useState(saved?.keyword??'');
+  const [sourceId,setSourceId]=useState(saved?.sourceId??'');
+  const [history,setHistory]=useState(searchHistory);
+  const root=useRef<HTMLElement>(null);
+  const scene=useRef<SearchScene|undefined>(undefined);
   const [sources,setSources]=useState<SourceItem[]>([]);
-  const [result,setResult]=useState<SearchSourceResult[]|null>(null);
-  const [arrival,setArrival]=useState<string[]>([]);
-  const [stopped,setStopped]=useState(false);
+  const [result,setResult]=useState<SearchSourceResult[]|null>(saved?.result??null);
+  const [arrival,setArrival]=useState<string[]>(saved?.arrival??[]);
+  const [stopped,setStopped]=useState(saved?.stopped??false);
   const active=useRef<string|null>(null);
   const generation=useRef(0);
   const retryIds=useRef<string[]|undefined>(undefined);
   const live=useRef(true);
-  const [searched,setSearched]=useState<{keyword:string;page:number;source:string}>();
+  const [searched,setSearched]=useState(saved?.searched);
   const [busy,setBusy]=useState(false);
-  const [web,setWeb]=useState<{keyword:string;entries:WebSearchResult[]}|null>(null);
+  const [web,setWeb]=useState<{keyword:string;entries:WebSearchResult[]}|null>(saved?.web??null);
   const [webBusy,setWebBusy]=useState(false);
   const [opening,setOpening]=useState<string|null>(null);
   const [error,setError]=useState('');
+  scene.current={keyword,sourceId,result,arrival,stopped:stopped||busy,searched,web,scroll:0};
+  useLayoutEffect(()=>{
+    const screen=root.current?.closest('.screen');
+    if(screen)screen.scrollTop=saved?.scroll??0;
+    return()=>{if(scene.current)rememberSearch({...scene.current,scroll:screen?.scrollTop??0,
+      result:scene.current.result?.map(item=>['queued','searching'].includes(item.state??'')?{...item,state:'stopped'}:item)??null});};
+  },[saved]);
   useEffect(()=>{
     live.current=true;
-    void api.sources().then(items=>{if(live.current)setSources(items);}).catch(problem=>{if(live.current)setError(errorText(problem));});
+    void api.sources().then(items=>{if(live.current){
+      setSources(items);
+      const allowed=new Set(items.filter(item=>item.enabled&&item.searchable&&!item.warning).map(item=>item.id));
+      setSourceId(value=>value&&!allowed.has(value)?'':value);
+      setResult(rows=>rows?.filter(row=>allowed.has(row.id))??null);
+    }}).catch(problem=>{if(live.current)setError(errorText(problem));});
     const unsubscribe=api.onOnlineSearch(update=>{
       if(update.requestId!==active.current)return;
       if(update.type==='start') {
@@ -55,6 +73,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
   async function search(page=1,query=keyword,source=sourceId,ids?:string[]) {
     const term=query.trim().slice(0,120);
     if(!term||opening)return;
+    if(page===1&&!ids)setHistory(previous=>{const next=[term,...previous.filter(value=>value!==term)].slice(0,20);saveHistory(next);return next;});
     cancelCurrent();++generation.current;
     const requestId=crypto.randomUUID();active.current=requestId;retryIds.current=ids;
     setBusy(true);setStopped(false);setWebBusy(false);setWeb(null);setError('');
@@ -94,7 +113,17 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
   const completed=result?.filter(item=>item.state==='done'||item.state==='failed').length??0;
   const failed=result?.filter(item=>item.error)??[];
   const books=arrival.flatMap(id=>result?.find(item=>item.id===id)?.books??[]);
-  return <section className="content online-search-page">
+  const groups=useMemo(()=>groupBooks(books,searched?.keyword??''),[result,arrival,searched?.keyword]);
+  const rankedWeb=useMemo(()=>web?rankBooks(web.entries,web.keyword):[],[web]);
+  function bookButton(book:SourceResult) {
+    const elapsed=result?.find(item=>item.id===book.sourceId)?.elapsedMs;
+    return <button key={book.sourceId+(book.request??book.url)} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
+      <span className="online-book-icon"><BookOpen size={22}/></span>
+      <span><b>{book.title}</b><small>{[book.author,book.kind,book.lastChapter].filter(Boolean).join(' · ')}</small></span>
+      <small className="source-pill">{book.sourceName}{elapsed===undefined?'':' · '+(elapsed/1000).toFixed(1)+'秒'}</small><ArrowRight size={17}/>
+    </button>;
+  }
+  return <section ref={root} className="content online-search-page">
     <div className="page-heading"><h1>在线搜书</h1><p>按书名或作者搜索。网页搜索无需配置书源，选中网页后可以尝试解析目录与样章。</p></div>
     <form className="online-search-form" onSubmit={event=>{event.preventDefault();if(enabled.length)void search();else void searchWebsite();}}>
       <label className="stack">书名或作者<input type="search" value={keyword} maxLength={120} placeholder="输入书名或作者" onChange={event=>setKeyword(event.target.value)}/></label>
@@ -102,6 +131,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
         <option value="">全部已启用书源</option>{enabled.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <button className="primary" disabled={!keyword.trim()||Boolean(opening)}>{enabled.length?<><Search size={17}/>{busy?'重新搜索':'搜索图书'}</>:<><Globe size={17}/>{webBusy?'重新搜索网页':'搜索网页'}</>}</button>
     </form>
+    {!!history.length&&<div className="search-history" aria-label="最近搜索"><span>最近搜索</span>{history.map(term=><button key={term} type="button" onClick={()=>{setKeyword(term);void search(1,term);}}>{term}</button>)}<button className="plain" onClick={()=>{setHistory([]);saveHistory([]);}}>清空搜索历史</button></div>}
     <div className="source-search-meta"><p>{enabled.length} 个可搜索书源</p><div className="actions">
       {busy&&<button className="secondary" onClick={stop}>停止搜索</button>}
       {!!enabled.length&&<button className="secondary" disabled={!keyword.trim()||Boolean(opening)} onClick={()=>void searchWebsite()}><Globe size={16}/>{webBusy?'重新搜索网页':'搜索网页'}</button>}
@@ -112,7 +142,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
       <div className="section-head"><h2>「{web.keyword}」网页结果</h2><small className="muted">必应 · {web.entries.length} 条</small></div>
       {!web.entries.length&&<Empty title="没有找到相关网页" description="试试完整书名，或加上作者名。"/>}
       <div className="online-search-results">
-        {web.entries.map(hit=><button key={hit.url} type="button" disabled={Boolean(opening)} onClick={()=>void openWebsite(hit)}>
+        {rankedWeb.map(hit=><button key={hit.url} type="button" disabled={Boolean(opening)} onClick={()=>void openWebsite(hit)}>
           <span className="online-book-icon"><Globe size={20}/></span>
           <span><b>{hit.title}</b><small>{hit.snippet}</small></span><small className="source-pill">{hit.host}</small><ArrowRight size={17}/>
         </button>)}
@@ -135,11 +165,10 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
       </details>}
       {!count&&!busy&&!error&&<Empty title={stopped?'搜索已停止':'没有找到图书'} description={stopped?'可以更换关键词重新搜索，或调整搜索范围。':'试试完整书名、作者名，或者更换搜索书源。'}/>}
       <div className="online-search-results">
-        {books.map(book=><button key={book.sourceId+(book.request??book.url)} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
-          <span className="online-book-icon"><BookOpen size={22}/></span>
-          <span><b>{book.title}</b><small>{[book.author,book.kind,book.lastChapter].filter(Boolean).join(' · ')}</small></span>
-          <small className="source-pill">{book.sourceName}</small><ArrowRight size={17}/>
-        </button>)}
+        {groups.map(group=>group.editions.length===1?bookButton(group.book):<details className="book-source-group" key={group.key}>
+          <summary><BookOpen size={22}/><span><b>{group.book.title}</b><small>{group.book.author}</small></span><small>{new Set(group.editions.map(item=>item.sourceId)).size} 个书源 · 展开选择</small></summary>
+          <div className="group-editions">{group.editions.map(bookButton)}</div>
+        </details>)}
       </div>
     </>}
   </section>;
