@@ -8,6 +8,10 @@ const simple=/^(?:class|id|tag|text)\.|^children(?:[.!]|$)/u;
 const attr=/^(?:text|textNodes|ownText|html|all|[a-zA-Z][a-zA-Z0-9_:-]*)$/u;
 const javascript=/<\/?js>|@js\s*:|(?:^|@)javascript:/iu;
 
+function replacementRegex(pattern) {
+  return new RE2(pattern.replace(/\\([！？，。；：、“”‘’（）《》【】])/gu,'$1'),'gu');
+}
+
 function asText(value) {
   if (isNode(value)) return value.textContent ?? '';
   if (['string','number','boolean'].includes(typeof value)) return String(value);
@@ -35,8 +39,8 @@ function xpath(root,rule) {
 }
 
 function legacySelect(root,rule) {
-  const split=rule.match(/^(.*?)(?:[.!](-?\d+(?::-?\d+)?))?$/u);
-  const [,name,position]=split;
+  const [, name, operation, dotIndex, bracketIndex] = rule.match(/^(.*?)(?:([.!])(-?\d+(?::-?\d+)?)|\[(-?\d+(?::-?\d+)?|!\d+)\])?$/u);
+  const position = dotIndex ?? bracketIndex;
   let items=[];
   if(name==='children') items=Array.from(root.children??[]);
   else {
@@ -51,7 +55,8 @@ function legacySelect(root,rule) {
   if(position===undefined)return items;
   const [from,to]=position.split(':').map(Number);
   const index=n=>n<0?items.length+n:n;
-  if(to===undefined) return name.endsWith('!')?items.filter((_,i)=>i!==index(from)):items.at(from)?[items.at(from)]:[];
+  if (operation === '!' || position.startsWith('!')) return items.filter((_, i) => i !== index(Number(position.replace(/^!/u, ''))));
+  if(to===undefined) return items.at(from)?[items.at(from)]:[];
   return items.slice(Math.max(0,index(from)),Math.max(0,index(to)+1));
 }
 
@@ -72,13 +77,22 @@ function css(root,rule,mode) {
   let field='';
   const terminal=selector.match(/^(.*?)\s*@([a-zA-Z][\w:-]*)$/u);
   if(terminal&&attr.test(terminal[2])) [,selector,field]=terminal;
-  if(mode!=='rows'&&!field&&/^(?:text|textNodes|ownText|html|outerHtml|all)$/u.test(selector)) {
+  if(mode!=='rows'&&!field&&/^(?:text|textNodes|ownText|html|outerHtml|all|href|src|content|value|data-[\w-]+)$/u.test(selector)) {
     field=selector;selector='';
   }
   let nodes=[root];
   if(selector) {
     const steps=selector.split(/@(?![^\[]*\])/u).map(item=>item.trim()).filter(Boolean);
-    for(const step of steps) nodes=nodes.flatMap(node=>simple.test(step)?legacySelect(node,step):Array.from(node.querySelectorAll(step)));
+    for(const step of steps) nodes=nodes.flatMap(node => {
+      if (simple.test(step) || /(?:[.!]-?\d+|\[-?\d+(?::-?\d+)?\])$/u.test(step)) return legacySelect(node, step);
+      const indexed = step.match(/^(.*):(eq|lt|gt)\((-?\d+)\)$/u);
+      if (!indexed) return Array.from(node.querySelectorAll(step));
+      const options = Array.from(node.querySelectorAll(indexed[1]));
+      const index = Number(indexed[3]);
+      const at = index < 0 ? options.length + index : index;
+      if (indexed[2] === 'eq') return options.at(index) ? [options.at(index)] : [];
+      return indexed[2] === 'lt' ? options.slice(0, Math.max(0, at)) : options.slice(Math.max(0, at + 1));
+    });
   }
   return field?nodes.map(node=>property(node,field,mode==='content')):nodes;
 }
@@ -116,7 +130,7 @@ function ruleValues(root,value,mode) {
       values.map(value=>outputText(value,mode)).filter(text=>text.trim());
     if(!usable.length)continue;
     if(!pattern||mode==='rows')return usable;
-    const regex=new RE2(pattern,'gu');
+    const regex=replacementRegex(pattern);
     return usable.map(text=>text.replace(regex,replacement));
   }
   return [];
@@ -135,7 +149,7 @@ function paragraphs(root,rule,replaceRule) {
   let content=field(root,rule,'content');
   if(replaceRule) {
     const [pattern,replacement='']=String(replaceRule).replace(/^##/u,'').split('##');
-    if(pattern)content=content.replace(new RE2(pattern,'gu'),replacement);
+    if(pattern)content=content.replace(replacementRegex(pattern),replacement);
   }
   return /<(?:[a-z][\w:-]*)(?:\s|\/?>)/i.test(content)?htmlParagraphs(content):
     content.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);

@@ -16,7 +16,7 @@ const modal=label=>page.getByRole('dialog',{name:label});
 
 async function launch() {
   app=await _electron.launch({args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:join(profile,'profile'),
-    ZHIYE_TEST_ORIGIN:origin},timeout:25000});
+    ZHIYE_TEST_ORIGIN:origin,ZHIYE_TEST_WEB_SEARCH:origin+'/web-results'},timeout:25000});
   page=await app.firstWindow();
   await page.setViewportSize({width:1320,height:850});
   page.on('pageerror',error=>errors.push(error.message));
@@ -56,6 +56,29 @@ async function run() {
   await launch();
   await nav('书源管理').click();
   await disableSource('速读谷');
+  await nav('在线搜书').click();
+  await page.getByRole('searchbox',{name:'书名或作者'}).fill('纸上航线');
+  await buttons('搜索网页').click();
+  await shown(page.getByRole('heading',{name:'「纸上航线」网页结果',exact:true}));
+  await page.locator('.online-search-results button').filter({hasText:'样例坏结果'}).click();
+  await shown(page.getByRole('alert').getByText(/HTTP 503/u));
+  await page.locator('.online-search-results button').filter({hasText:'小说目录'}).click();
+  const webImport=modal('导入图书');
+  await shown(webImport.getByRole('heading',{name:'已识别 2 章'}));
+  await buttons('保存为书源',webImport).click();
+  await shown(webImport.getByText(/保存到书源管理/u));
+  await webImport.getByRole('spinbutton',{name:'结束章节'}).fill('1');
+  await buttons('加入书架',webImport).click();
+  await shown(page.getByText(/2 章 · 1 章已离线/u));
+  console.log('PASS 零书源网页搜索，失败结果恢复，目录预览、保存成可搜索书源并下载');
+  await nav('书源管理').click();
+  await buttons('链接导入').click();
+  const importLink=modal('链接导入书源');
+  await importLink.getByRole('textbox',{name:'书源链接'}).fill('legado://import/bookSource?src='+encodeURIComponent(origin+'/share'));
+  await importLink.getByRole('searchbox',{name:'只导入匹配的书源（选填）'}).fill('海湾 CSS');
+  await buttons('导入链接',importLink).click();
+  await shown(page.getByRole('heading',{name:'海湾 CSS',exact:true}));
+  console.log('PASS 粘贴「阅读」链接，筛选并导入 JSON');
   await buttons('添加书源').click();
   await modal('添加书源').getByRole('textbox',{name:'书源 JSON'}).fill(JSON.stringify(css));
   await buttons('保存书源',modal('添加书源')).click();
@@ -110,7 +133,7 @@ async function run() {
   await shown(importing.getByRole('heading',{name:'已识别 2 章'}));
   await importing.getByRole('spinbutton',{name:'结束章节'}).fill('1');
   await buttons('加入书架',importing).click();
-  await shown(page.getByText(/2 章 · 1 章已离线/u));
+  await shown(page.locator('.book-page').getByText(/2 章 · 1 章已离线/u));
   console.log('PASS 测试分阶段，跨源搜索、失败隔离、单源筛选、预览和选章下载');
 
   await nav('书源管理').click();
@@ -128,6 +151,11 @@ async function run() {
   await buttons('打开作品 海边的纸船').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText('第二页的完整内容。',{exact:true}));
+  await page.getByRole('button',{name:'书架',exact:true}).click();
+  await buttons('返回').click();
+  await buttons('打开作品 纸上航线').click();
+  await buttons('开始阅读').click();
+  await shown(page.locator('.reader-article p').getByText(/fresh\/chapter-1 的离线验收正文/u));
   assert.deepEqual(errors,[]);
   console.log('PASS 停用书源从在线搜索排除；停站并重启后仍可阅读已保存的两页正文');
 }

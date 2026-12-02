@@ -4,6 +4,11 @@ const JSON5=require('json5');
 const { inputUrl,getCatalog,fetchChapter }=require('./sources.cjs');
 const { pageContext,rows,field,paragraphs,javascript }=require('./source-rules.cjs');
 
+const { inspectWebsite } = require('./website-source.cjs');
+const { decodeSources, sourceList, readSourceLink, SOURCE_BATCH_LIMIT } = require('./source-link.cjs');
+
+const catalogOnly = source => source.zhiyeGenerated?.mode === 'link' && !source.searchUrl;
+
 const DEFAULT_ID='builtin:suduguu';
 const isDefault=value=>/^(?:www\.)?suduguu\.com$/iu.test(inputUrl(value).hostname);
 const DEFAULT_SOURCE={
@@ -19,28 +24,42 @@ const DEFAULT_SOURCE={
 function message(error) {
   if(error.name==='TimeoutError'||error.name==='AbortError')return '书源请求超时。';
   if(error.message==='fetch failed')return '连接书源失败。';
+  if(['ENOTFOUND','ENOENT','EAI_AGAIN'].includes(error.code))return '无法解析书源域名。';
   return error.message;
 }
 
-function identity(value) { return inputUrl(value).href.replace(/\/$/u,''); }
+function sourceUrl(value) {
+  const address = inputUrl(value);
+  address.hash = new URL(value.trim()).hash;
+  return address;
+}
+
+function identity(value) {
+  const address = sourceUrl(value);
+  const hash = address.hash;
+  address.hash = '';
+  return address.href.replace(/\/$/u,'') + hash;
+}
 
 function normalize(definition) {
   if(!definition||typeof definition!=='object'||Array.isArray(definition))throw new Error('书源必须是 JSON 对象。');
   const { bookSourceName,bookSourceUrl }=definition;
   if(typeof bookSourceName!=='string'||!bookSourceName.trim())throw new Error('缺少书源名称 bookSourceName。');
   if(typeof bookSourceUrl!=='string'||!bookSourceUrl.trim())throw new Error('缺少书源网址 bookSourceUrl。');
-  const base=inputUrl(bookSourceUrl);
+  const base=sourceUrl(bookSourceUrl);
   const raw={...definition,bookSourceName:bookSourceName.trim(),bookSourceUrl:base.href};
   return raw;
 }
 
 function compatibility(source) {
   if(Number(source.bookSourceType??0)!==0)return '当前支持文字小说书源。';
-  if(typeof source.searchUrl!=='string'||!source.searchUrl.trim())return '缺少在线搜索地址 searchUrl。';
-  if(!source.ruleSearch?.bookList||!source.ruleSearch?.name||!source.ruleSearch?.bookUrl)return '搜索规则缺少列表、书名或作品链接。';
+  if (!catalogOnly(source)) {
+    if(typeof source.searchUrl!=='string'||!source.searchUrl.trim())return '缺少在线搜索地址 searchUrl。';
+    if(!source.ruleSearch?.bookList||!source.ruleSearch?.name||!source.ruleSearch?.bookUrl)return '搜索规则缺少列表、书名或作品链接。';
+  }
   if(!source.ruleToc?.chapterList||!source.ruleToc?.chapterName||!source.ruleToc?.chapterUrl)return '缺少章节目录规则。';
   if(!source.ruleContent?.content)return '缺少正文规则。';
-  const rules=[source.searchUrl,source.ruleSearch.bookList,source.ruleSearch.name,source.ruleSearch.bookUrl,
+  const rules=[source.searchUrl,source.ruleSearch?.bookList,source.ruleSearch?.name,source.ruleSearch?.bookUrl,
     source.ruleBookInfo?.init,source.ruleBookInfo?.tocUrl,source.ruleToc.chapterList,source.ruleToc.chapterName,
     source.ruleToc.chapterUrl,source.ruleToc.nextTocUrl,source.ruleContent.content,source.ruleContent.nextContentUrl];
   if(rules.some(rule=>typeof rule==='string'&&javascript.test(rule))||source.ruleContent.webJs) return '核心规则依赖 JavaScript。';
@@ -62,8 +81,11 @@ function substitute(template,key,page,charset,encoded=true) {
     if(!iconv.encodingExists(charset))throw new Error('此书源的搜索编码暂不支持。');
     return Array.from(iconv.encode(term,charset),byte=>'%'+byte.toString(16).padStart(2,'0')).join('').toUpperCase();
   };
-  return String(template).replace(/\{\{\s*(key|searchKey|page(?:\s*-\s*1)?)\s*\}\}/gu,(_,value)=>
-    value==='key'||value==='searchKey'?encode(key):String(value.includes('-')?page-1:page));
+  return String(template).replace(/\{\{\s*(key(?:\[\d{1,2}\])?|searchKey|page(?:\s*-\s*1)?)\s*\}\}/gu,(_,value)=>{
+    if (value.startsWith('page')) return String(value.includes('-')?page-1:page);
+    const index = value.match(/\[(\d+)\]/u);
+    return encode(index ? Array.from(key)[Number(index[1])] ?? '' : key);
+  });
 }
 
 function requestSpec(template,base,key='',page=1) {
@@ -204,17 +226,28 @@ async function sourceChapter(entry,value,fetchPage,nextChapter) {
   const rule=entry.definition.ruleContent;
   const seen=new Set(), output=[];
   let current=value;
+  let generic=false;
   while(current&&current!==nextChapter&&!seen.has(current)) {
     if(seen.size>=20)throw new Error('本章分页超过 20 页。');
     seen.add(current);
-    const page=await parsePage(requestSpec(current,entry.definition.bookSourceUrl),fetchPage,(root,base)=>({
-      paragraphs:paragraphs(root,rule.content,rule.replaceRegex),next:links(root,rule.nextContentUrl,base)[0]
-    }));
+    const page=await parsePage(requestSpec(current,entry.definition.bookSourceUrl),fetchPage,(root,base)=>{
+      let content=paragraphs(root,rule.content,rule.replaceRegex);
+      if (!content.length && root?.nodeType === 9 && !entry.definition.zhiyeGenerated) {
+        const selector = [
+          'article.article-content', '.reading-content', '#chaptercontent', '#chapter-content', '.read-content', '.chapter-content'
+        ].find(item => root.querySelectorAll(item).length === 1);
+        if (selector) {
+          const fallback = paragraphs(root,selector+'@html');
+          if (fallback.join('').length >= 150) { content=fallback; generic=true; }
+        }
+      }
+      return {paragraphs:content,next:links(root,rule.nextContentUrl,base)[0]};
+    });
     if(!page.paragraphs.length)throw new Error('正文规则没有匹配到内容。');
     for(const line of page.paragraphs)if(output.at(-1)!==line)output.push(line);
     current=page.next;
   }
-  return {paragraphs:output};
+  return {paragraphs:output,generic};
 }
 
 class SourceRegistry {
@@ -230,7 +263,7 @@ class SourceRegistry {
     const checks=this.library.getSetting('source-tests',{});
     return this.entries().map(item=>({id:item.id,name:item.definition.bookSourceName,url:item.definition.bookSourceUrl,
       group:item.definition.bookSourceGroup??'',builtin:Boolean(item.builtin),enabled:item.enabled,
-      warning:compatibility(item.definition),checked:checks[item.id]??null}));
+      warning:compatibility(item.definition),searchable:!catalogOnly(item.definition),checked:checks[item.id]??null}));
   }
 
   one(id,requireEnabled=false) {
@@ -240,19 +273,18 @@ class SourceRegistry {
     return entry;
   }
 
-  import(data,id=null) {
-    let input=data;
-    if(typeof data==='string') {
-      if(data.length>4*1024*1024)throw new Error('书源 JSON 超过 4 MB。');
-      try {input=JSON.parse(data.replace(/^\uFEFF/u,''));}
-      catch {throw new Error('书源文件不是有效的 JSON。');}
-    }
-    const items=Array.isArray(input)?input:input?.bookSources??input?.sources??[input];
+  async importLink(value, filter) {
+    const items = await readSourceLink(value, filter, this.fetchPage);
+    return this.import(items, null, items.length > SOURCE_BATCH_LIMIT);
+  }
+
+  import(data,id=null,keepDisabled=false) {
+    const items=sourceList(decodeSources(data));
     if(!Array.isArray(items)||!items.length)throw new Error('没有书源可导入。');
     if(id&&items.length!==1)throw new Error('编辑书源时只接受一个 JSON 对象。');
     const custom=this.entries().filter(item=>!item.builtin);
     const known=new Map(this.entries().map(item=>[identity(item.definition.bookSourceUrl),item.id]));
-    const report={added:0,updated:0,skipped:0,limited:0,errors:[]};
+    const report={added:0,updated:0,skipped:0,limited:0,disabled:0,errors:[]};
     items.forEach((definition,index)=>{
       try {
         const source=normalize(definition);
@@ -268,8 +300,9 @@ class SourceRegistry {
           delete tests[id];this.library.putSetting('source-tests',tests);
           report.updated++;
         } else {
-          const entry={id:randomUUID(),definition:source,enabled:!warning&&source.enabled!==false};
+          const entry={id:randomUUID(),definition:source,enabled:!warning&&!keepDisabled&&source.enabled!==false};
           known.set(key,entry.id);custom.push(entry);report.added++;
+          if (keepDisabled && !warning && source.enabled !== false) report.disabled++;
         }
         if(warning)report.limited++;
       } catch(error) {report.errors.push('第 '+(index+1)+' 项：'+message(error));}
@@ -297,8 +330,9 @@ class SourceRegistry {
     const keyword=String(key??'').trim().slice(0,120);
     if(!keyword)throw new Error('请输入书名或作者。');
     const current=Math.max(1,Math.floor(Number(page)||1));
-    const entries=id?[this.one(id,true)]:this.entries().filter(item=>item.enabled&&!compatibility(item.definition));
+    const entries=id?[this.one(id,true)]:this.entries().filter(item=>item.enabled&&!compatibility(item.definition)&&!catalogOnly(item.definition));
     if(!entries.length)throw new Error('请先启用至少一个可以搜索的书源。');
+    if (id && catalogOnly(entries[0].definition)) throw new Error('这个书源只能通过目录链接使用。');
     const result=new Array(entries.length);
     let cursor=0;
     await Promise.all(Array.from({length:Math.min(4,entries.length)},async()=>{
@@ -315,35 +349,97 @@ class SourceRegistry {
   async test(id,key) {
     const entry=this.one(id);
     const keyword=String(key??'').trim().slice(0,120);
-    if(!keyword)throw new Error('请输入该书源中已知的书名或作者。');
+    const onlyCatalog = catalogOnly(entry.definition);
+    if(!keyword&&!onlyCatalog)throw new Error('请输入该书源中已知的书名或作者。');
     const stages=[];
     let title='';
-    let stage='搜索';
+    let stage=onlyCatalog?'目录':'搜索';
     try {
       const warning=compatibility(entry.definition);
       if(warning)throw new Error(warning);
-      const results=await searchSource(entry,keyword,1,this.fetchPage);
-      if(!results.length)throw new Error('没有匹配结果，请换一本该书源有收录的书。');
-      stages.push({stage,ok:true,detail:results.length+' 条结果'});
+      let candidate = { url: entry.definition.zhiyeGenerated?.sampleUrl };
+      if (!onlyCatalog) {
+        const results = await searchSource(entry, keyword, 1, this.fetchPage);
+        if (!results.length) throw new Error('没有匹配结果，请换一本该书源有收录的书。');
+        candidate = results.find(item => item.title === keyword) ?? results[0];
+        stages.push({stage,ok:true,detail:results.length+' 条结果'});
+      } else if (inputUrl(candidate.url).origin !== inputUrl(entry.definition.bookSourceUrl).origin) {
+        throw new Error('样例目录与书源网址需要使用同一站点。');
+      }
       stage='目录';
-      const manifest=await sourceCatalog(entry,results[0],this.fetchPage);
+      const manifest=await sourceCatalog(entry,candidate,this.fetchPage);
       title=manifest.title;
       stages.push({stage,ok:true,detail:manifest.chapters.length+' 章'});
       stage='正文';
       const item=await sourceChapter(entry,manifest.chapters[0].url,this.fetchPage,manifest.chapters[1]?.url);
       if(!item.paragraphs.length)throw new Error('没有可读正文。');
-      stages.push({stage,ok:true,detail:item.paragraphs.length+' 段'});
+      stages.push({stage,ok:true,detail:item.paragraphs.length+' 段'+(item.generic?'（通用正文规则）':'')});
     } catch(error) {stages.push({stage,ok:false,detail:message(error)});}
-    const report={when:Date.now(),title,stages,ok:stages.length===3&&stages.every(item=>item.ok)};
+    const report={when:Date.now(),title,stages,ok:stages.length===(onlyCatalog?2:3)&&stages.every(item=>item.ok)};
     const tests=this.library.getSetting('source-tests',{});
     this.library.putSetting('source-tests',{...tests,[id]:report});
     return report;
+  }
+
+  async inspect(value) {
+    const url = inputUrl(value);
+    let existing;
+    if (isDefault(url.href) && this.one(DEFAULT_ID).enabled) return { manifest: await this.catalog({ sourceId: DEFAULT_ID, url: url.href }) };
+    for (const entry of this.matches(url).slice(0, 3)) {
+      try {
+        const manifest = await this.catalog({ sourceId: entry.id, url: url.href });
+        existing = manifest;
+        await this.chapter({ sourceId: entry.id, url: manifest.chapters[0].url, nextUrl: manifest.chapters[1]?.url });
+        return { manifest };
+      } catch { /* Try another adapter or recognize the page structure. */ }
+    }
+    try {
+      const definition = await inspectWebsite(url.href, this.fetchPage);
+      const entry = { id: 'candidate', definition };
+      const sample = definition.zhiyeGenerated.sampleUrl;
+      const manifest = await sourceCatalog(entry, { url: sample }, this.fetchPage);
+      if (manifest.chapters.length < 2) throw new Error('生成的目录规则匹配不足两章。');
+      const first = await sourceChapter(entry, manifest.chapters[0].url, this.fetchPage, manifest.chapters[1]?.url);
+      if (first.paragraphs.join('').length < 100) throw new Error('生成的正文规则没有匹配到足够的正文。');
+      if (!catalogOnly(definition)) {
+        try {
+          const results = await searchSource(entry, manifest.title, 1, this.fetchPage);
+          if (!results.some(item => item.url === sample)) throw new Error('搜索结果中没有原作品。');
+        } catch {
+          delete definition.searchUrl;
+          delete definition.ruleSearch;
+          definition.zhiyeGenerated.mode = 'link';
+        }
+      }
+      const { sourceId, ...book } = manifest;
+      return { manifest: { ...book, sourceDefinition: definition }, definition, sample: first.paragraphs };
+    } catch (error) {
+      if (existing) return { manifest: existing };
+      try { return { manifest: await getCatalog(url.href, this.fetchPage) }; }
+      catch { throw error; }
+    }
+  }
+
+  saveGenerated(definition) {
+    const duplicate = this.entries().find(item => identity(item.definition.bookSourceUrl) === identity(definition.bookSourceUrl));
+    if (duplicate) throw new Error('该站点已有书源。请在书源管理检查现有规则。');
+    const report = this.import(definition);
+    const entry = report.items.find(item => identity(item.url) === identity(definition.bookSourceUrl));
+    if (!report.added || !entry) throw new Error(report.errors[0] || '书源未能保存。');
+    return entry;
+  }
+
+  matches(url) {
+    return this.entries().filter(item=>!item.builtin&&item.enabled&&!compatibility(item.definition)&&
+      inputUrl(item.definition.bookSourceUrl).hostname===url.hostname&&
+      url.pathname.startsWith(inputUrl(item.definition.bookSourceUrl).pathname));
   }
 
   catalog(result) {return sourceCatalog(this.one(result.sourceId,true),result,this.fetchPage);}
 
   catalogForBook(book) {
     const id=this.library.getSetting('source-for-book:'+book.id,null);
+    if (id && typeof id === 'object') return sourceCatalog({ id: 'website', definition: id }, book, this.fetchPage);
     if(!id)return isDefault(book.url)?this.catalog({sourceId:DEFAULT_ID,url:book.url}):getCatalog(book.url,this.fetchPage);
     return this.catalog({sourceId:id,url:book.url,title:book.title,author:book.author,kind:book.categories});
   }
@@ -351,18 +447,17 @@ class SourceRegistry {
   catalogForUrl(value) {
     const url=inputUrl(value);
     if(isDefault(url.href))return this.catalog({sourceId:DEFAULT_ID,url:url.href});
-    const compatible=this.entries().filter(item=>!item.builtin&&item.enabled&&!compatibility(item.definition)&&
-      inputUrl(item.definition.bookSourceUrl).hostname===url.hostname);
-    const matches=compatible.filter(item=>url.pathname.startsWith(inputUrl(item.definition.bookSourceUrl).pathname));
+    const matches=this.matches(url);
     if(matches.length===1)return this.catalog({sourceId:matches[0].id,url:url.href});
-    return getCatalog(url.href,this.fetchPage);
+    return this.inspect(url.href).then(result => result.manifest);
   }
 
   chapter(item) {
     const id=item.sourceId??this.library.getSetting('source-for-book:'+item.book_id,null)??(isDefault(item.url)?DEFAULT_ID:null);
     if(!id)return fetchChapter(item.url,this.fetchPage);
     const next=item.nextUrl??(item.book_id?this.library.get('SELECT n.url FROM chapters n JOIN chapters c ON n.book_id=c.book_id WHERE c.id=? AND n.ordinal>c.ordinal ORDER BY n.ordinal LIMIT 1',item.id)?.url:undefined);
-    return sourceChapter(this.one(id,true),item.url,this.fetchPage,next);
+    const entry = typeof id === 'object' ? { id: 'website', definition: id } : this.one(id, true);
+    return sourceChapter(entry,item.url,this.fetchPage,next);
   }
 }
 

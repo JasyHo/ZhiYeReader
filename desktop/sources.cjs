@@ -42,7 +42,7 @@ function createFetcher({ localOrigin, request = fetch } = {}) {
         }
       }
       const response = await request(url, {
-        redirect: 'manual', signal: AbortSignal.timeout(15000), method, body:data, credentials:'omit',
+        redirect: 'manual', signal: AbortSignal.timeout(options.timeout ?? 15000), method, body:data, credentials:'omit',
         headers: { 'User-Agent': 'ZhiYeReader/1.3 (desktop personal reader)', Accept: 'text/html,application/xhtml+xml,application/json', ...options.headers }
       });
       if (response.status >= 300 && response.status < 400) {
@@ -60,9 +60,9 @@ function createFetcher({ localOrigin, request = fetch } = {}) {
         throw new Error('书源返回 HTTP ' + response.status + '。');
       }
       const mime = response.headers.get('content-type') || '';
-      if (!/html|xml|json|text\/plain|^$/i.test(mime)) {
+      if (!/html|xml|json|text\/plain|^$/i.test(mime) && !(options.sourceFile && /application\/(?:octet-stream|x-download)/iu.test(mime))) {
         await response.body?.cancel();
-        throw new Error('该地址没有返回网页，请粘贴小说目录链接。');
+        throw new Error(options.sourceFile ? '该链接没有返回书源文件。' : '该地址没有返回网页，请粘贴小说目录链接。');
       }
       const reader = response.body.getReader();
       const chunks = [];
@@ -72,7 +72,7 @@ function createFetcher({ localOrigin, request = fetch } = {}) {
           const { value: data, done } = await reader.read();
           if (done) break;
           size += data.byteLength;
-          if (size > MAX_HTML) throw new Error('网页超过 5 MB，请使用章节目录页。');
+          if (size > (options.maxBytes ?? MAX_HTML)) throw new Error(options.sourceFile ? '书源 JSON 超过 32 MB。' : '网页超过 5 MB，请使用章节目录页。');
           chunks.push(Buffer.from(data));
         }
       } finally {

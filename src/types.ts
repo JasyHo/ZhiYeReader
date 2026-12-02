@@ -1,10 +1,11 @@
 import type { ReadingScript } from '../shared/chinese.mjs';
 
 export type SourceTest = {when:number;title:string;ok:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
-export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;warning:string;checked:SourceTest|null};
+export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;warning:string;checked:SourceTest|null};
 export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;url:string;sourceId:string;sourceName:string};
 export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[]};
-export type SourceImport = {added:number;updated:number;skipped:number;limited:number;errors:string[];items:SourceItem[]};
+export type WebSearchResult = {title:string;snippet:string;url:string;host:string};
+export type SourceImport = {added:number;updated:number;skipped:number;limited:number;disabled:number;errors:string[];items:SourceItem[]};
 export type Collection = {id:string;name:string;bookIds:string[]};
 export type PickedBatch = {kind:'batch';token:string;names:string[]};
 export type Theme = 'paper' | 'white' | 'green' | 'night';
@@ -16,7 +17,7 @@ export type Book = { id: string; title: string; author: string; categories: stri
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null };
 export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
 export type ReadChapter = { id: string; title: string; paragraphs: string[] | null; state: Chapter['state'] };
-export type Preview = { token: string; title: string; author: string; source: Book['source']; url: string; description: string; warning: string; chapters: string[]; sample: string[] };
+export type Preview = { token: string; title: string; author: string; source: Book['source']; url: string; description: string; warning: string; chapters: string[]; sample: string[]; generatedSource: {name:string;searchable:boolean}|null };
 export type OnlineBook = { title: string; author: string; category: string; url: string };
 export type Mark = { id: string; chapter_id: string; paragraph: number; title: string; quote: string; note: string };
 export type Match = { chapterId: string; title: string; paragraph: number; offset: number; text: string };
@@ -32,6 +33,9 @@ interface ReaderApi {
   sourceDefinition(id:string):Promise<object>;
   saveSources(text:string,id:string|null):Promise<SourceImport>;
   importSources():Promise<SourceImport|null>;
+  importSourceLink(url:string,filter:string):Promise<SourceImport>;
+  searchWeb(keyword:string):Promise<WebSearchResult[]>;
+  savePreviewSource(token:string):Promise<SourceItem>;
   exportSources(id?:string):Promise<string|null>;
   sourceEnabled(id:string,enabled:boolean):Promise<SourceItem[]>;
   testSource(id:string,key:string):Promise<SourceTest>;

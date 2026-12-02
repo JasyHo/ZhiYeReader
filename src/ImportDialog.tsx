@@ -1,5 +1,5 @@
 import {useState, type DragEvent} from 'react';
-import { ArrowLeft, ArrowRight, FileText, FolderOpen, Link2, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FileText, FolderOpen, Link2, Plus, Upload } from 'lucide-react';
 import { Dialog } from './components';
 import { api,errorText,type PickedBatch,type Preview } from './types';
 
@@ -18,6 +18,7 @@ export function ImportDialog({close,done,batchDone,initialUrl='',initialPreview=
   const [start,setStart]=useState(1);
   const [end,setEnd]=useState(initialPreview?Math.min(3,initialPreview.chapters.length):1);
   const [error,setError]=useState('');
+  const [savedSource,setSavedSource]=useState('');
   const [busy,setBusy]=useState(false);
   const [batch,setBatch]=useState<Batch|null>(null);
   const [results,setResults]=useState<BatchResult[]>([]);
@@ -33,7 +34,7 @@ export function ImportDialog({close,done,batchDone,initialUrl='',initialPreview=
       }
       const result=chosen&&'kind' in chosen?chosen.preview:chosen;
       if(result) {
-        setItem(result);setTitle(result.title);setAuthor(result.author);setStart(1);
+        setSavedSource('');setItem(result);setTitle(result.title);setAuthor(result.author);setStart(1);
         setEnd(result.source==='web'?Math.min(3,result.chapters.length):result.chapters.length);
       }
     } catch(e) {setError(errorText(e));}
@@ -77,6 +78,13 @@ export function ImportDialog({close,done,batchDone,initialUrl='',initialPreview=
     batchDone();
   }
 
+  async function saveSource() {
+    if(!item)return;
+    setBusy(true);setError('');
+    try {setSavedSource((await api.savePreviewSource(item.token)).name);}
+    catch(e) {setError(errorText(e));}
+    finally {setBusy(false);}
+  }
   async function confirm() {
     if(!item) return;
     setBusy(true);setError('');
@@ -119,6 +127,12 @@ export function ImportDialog({close,done,batchDone,initialUrl='',initialPreview=
         {item.sample.length>0&&<details><summary>预览首章正文</summary>{item.sample.map((line,i)=><p key={i}>{line}</p>)}</details>}
         {item.warning&&<p className="muted">{item.warning}</p>}
       </section>
+      {item.generatedSource&&<div className="source-import-status">
+        {savedSource?<p role="status">已将 {savedSource} 保存到书源管理。</p>:<>
+          <p>{item.generatedSource.searchable?'已验证站内搜书、目录和正文，可保存后继续搜书。':'已识别目录和正文，可保存规则来解析此站的同类目录链接。'}</p>
+          <button className="secondary" disabled={busy} onClick={()=>void saveSource()}><Plus size={16}/>保存为书源</button>
+        </>}
+      </div>}
       {item.source==='web'&&<fieldset className="import-range"><legend>加入书架后下载</legend>
         <label>从第 <input type="number" aria-label="起始章节" min={1} max={item.chapters.length} value={start} onChange={event=>setStart(Number(event.target.value))}/> 章</label>
         <label>到第 <input type="number" aria-label="结束章节" min={start} max={item.chapters.length} value={end} onChange={event=>setEnd(Number(event.target.value))}/> 章</label>

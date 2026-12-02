@@ -11,7 +11,30 @@ function sourceFixture() {
     response.setHeader('Content-Type','text/html; charset=utf-8');
     const json=data=>{response.setHeader('Content-Type','application/json; charset=utf-8');response.end(JSON.stringify(data));};
     const paragraphs='<p>段落甲，支持离线阅读。</p><script>throw new Error("脚本不应运行")</script><p>段落乙，原文内容。</p>';
-    if(url.pathname==='/css/search'&&url.searchParams.get('q')==='海边') {
+    if (url.pathname === '/share') {
+      const {css,json: api}=sourceDefinitions('http://' + request.headers.host);
+      response.setHeader('Content-Type','application/octet-stream');
+      response.end('\ufeff' + JSON.stringify({bookSources:[css,api,css]}));
+    } else if (url.pathname === '/share-many') {
+      const {css}=sourceDefinitions('http://' + request.headers.host);
+      json(Array.from({length:51},(_,index)=>({...css,bookSourceName:'套装 '+index,bookSourceUrl:css.bookSourceUrl+index+'/'})));
+    } else if (url.pathname === '/web-results') {
+      const origin='http://' + request.headers.host;
+      response.setHeader('Content-Type','application/rss+xml');
+      response.end('<rss><channel><item><title>纸上航线 · 小说目录</title><link>'+origin+'/fresh/book</link></item>'+
+        '<item><title>纸上航线 · 分站目录</title><link>'+origin+'/fresh/direct</link></item>'+
+        '<item><title>纸上航线 · 样例坏结果</title><link>'+origin+'/unavailable</link></item>'+
+        '<item><title>无关广告</title><link>'+origin+'/fresh/chapter-2</link></item></channel></rss>');
+    } else if (url.pathname === '/fresh/book' || url.pathname === '/fresh/direct') {
+      const form=url.pathname.endsWith('/book')?'<form action="/fresh/search" method="get"><input name="q" type="search"></form>':'';
+      response.end(form+'<h1>纸上航线</h1><ul class="numbered-catalog"><li><a href="/fresh/chapter-1">第一章 海图</a></li>'+
+        '<li><a href="/fresh/chapter-2">第二章 航灯</a></li></ul>');
+    } else if (url.pathname === '/fresh/search') {
+      response.end(url.searchParams.get('q') === '纸上航线'?'<ol class="result-books"><li><a class="result-link" href="/fresh/book">纸上航线</a></li></ol>':'');
+    } else if (/^\/fresh\/chapter-[12]$/u.test(url.pathname)) {
+      response.end('<article class="reading-content"><p>'+(url.pathname.endsWith('1')?'船长核对航线并记录当天风向，舷窗照进清晨的太阳。':'值班的水手登上甲板，收起风雨过后泛潮的帆布。').repeat(8)+
+        '</p><p>'+url.pathname+' 的离线验收正文。</p></article>');
+    } else if(url.pathname==='/css/search'&&url.searchParams.get('q')==='海边') {
       response.end('<ul class="matches"><li><h2>海边的纸船</h2><span>作者：验收作者</span><a href="/css/book">阅读</a></li></ul>');
     } else if(url.pathname==='/css/search') {
       response.end('<ul class="matches"></ul>');
