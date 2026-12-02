@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
@@ -24,6 +24,13 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const [panel,setPanel]=useState<'style'|'toc'|'find'|'marks'|null>(null);
   const [query,setQuery]=useState('');
   const [tocQuery,setTocQuery]=useState('');
+  const [tocWidth,setTocWidth]=useState(()=>{
+    const width=Number(localStorage.getItem('reader-toc-width'));
+    return Number.isFinite(width)&&width>=240&&width<=520?width:300;
+  });
+  const tocList=useRef<HTMLDivElement>(null);
+  const locatePending=useRef(false);
+  const tocDrag=useRef<{x:number;width:number}|null>(null);
   const [matches,setMatches]=useState<Match[]|null>(null);
   const [marks,setMarks]=useState<Mark[]>([]);
   const [markAnchor,setMarkAnchor]=useState<Anchor|null>(null);
@@ -46,6 +53,16 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const original=chapter?.paragraphs;
   const shown=useMemo(()=>original?.map(line=>displayChinese(line,style.script)),[original,style.script]);
   const text=useRef<{original?:string[]|null;shown?:string[]}>({});
+  useEffect(()=>localStorage.setItem('reader-toc-width',String(tocWidth)),[tocWidth]);
+  useLayoutEffect(()=>{
+    if(panel!=='toc'||!locatePending.current||!tocList.current)return;
+    const selected=tocList.current.querySelector<HTMLElement>('[aria-current="true"]');
+    if(!selected)return;
+    const bounds=selected.getBoundingClientRect();
+    const list=tocList.current;
+    list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
+    locatePending.current=false;
+  },[panel,active,tocQuery,layoutChange,detail?.chapters.length,tocOrder]);
 
   const capture=useCallback((container:HTMLElement)=>{
     const anchor=readAnchor(container);
@@ -217,6 +234,18 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     void api.saveStyle(scope?bookId:null,next).catch(error=>report(errorText(error)));
   };
 
+  function resizeToc(width:number) {
+    const next=Math.round(Math.max(240,Math.min(520,width)));
+    if(next===tocWidth)return;
+    if(scroller.current&&readyRef.current)nextAnchor.current=capture(scroller.current);
+    setTocWidth(next);setLayoutChange(value=>value+1);
+  }
+
+  function locateChapter() {
+    locatePending.current=true;
+    setTocQuery('');setLayoutChange(value=>value+1);
+  }
+
   const switchScope=async()=>{
     try {
       if (own) {
@@ -295,6 +324,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
 
   const togglePanel=(name:typeof panel)=>{
     if(autoScroll) {setAutoScroll(false);persist();}
+    if(name==='toc'&&panel!=='toc')locatePending.current=true;
     setPanel(panel===name?null:name);
     if (name==='marks') void api.marks(bookId).then(setMarks).catch(error=>report(errorText(error)));
   };
@@ -338,7 +368,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     '--reading-font':fontFamilies[style.font], '--reading-size':style.size+'px',
     '--reading-line':style.line, '--reading-gap':style.gap+'em',
     '--reading-indent':style.indent?'2em':'0', '--reading-width':style.width+'px',
-    '--reading-background':style.theme==='custom'&&style.backgroundImage?`url("${style.backgroundImage}")`:'none'
+    '--reading-background':style.theme==='custom'&&style.backgroundImage?`url("${style.backgroundImage}")`:'none',
+    '--toc-width':tocWidth+'px'
   } as CSSProperties;
   return <section className={'reader theme-'+style.theme} data-testid="reader" style={css}>
     <header className="reader-top">
@@ -383,15 +414,29 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
           <div className="reader-toc-tools">
             <input type="search" placeholder="搜索章节" aria-label="搜索章节" value={tocQuery} onChange={event=>setTocQuery(event.target.value)}/>
             <TocOrderSelect value={tocOrder} change={changeTocOrder}/>
+            <button className="secondary locate-chapter" onClick={locateChapter}><LocateFixed size={15}/>定位当前章</button>
           </div>
-          <div className="reader-toc">{tocRows.map(item=>
+          <div className="reader-toc" ref={tocList}>{tocRows.map(item=>
             <button key={item.id} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)}>
               <span className="reader-toc-title">{displayChinese(item.title,style.script)}{item.read_at&&<small className="toc-read">已读</small>}</span>
               <small className="chapter-word-count" title={item.word_count===null?'下载后统计字数':'正文字数（不含空白）'}>{item.word_count===null?'—':item.word_count+'字'}</small>
               <span className="chapter-cache" role="img" aria-label={item.state==='ready'?'已下载':'未下载'} title={item.state==='ready'?'已下载，可离线阅读':item.state==='failed'?'下载失败，点击章节重试':'未下载，打开章节时下载'}>
                 {item.state==='ready'?<CircleCheck size={16} aria-hidden="true"/>:<Circle size={16} aria-hidden="true"/>}
               </span>
-            </button>)}</div></>}
+            </button>)}</div>
+          <div className="toc-resizer" role="separator" aria-label="调整目录宽度" aria-orientation="vertical" aria-valuemin={240} aria-valuemax={520} aria-valuenow={tocWidth} tabIndex={0}
+            onPointerDown={event=>{
+              if(event.button!==0)return;
+              tocDrag.current={x:event.clientX,width:tocWidth};
+              event.currentTarget.setPointerCapture(event.pointerId);event.preventDefault();
+            }}
+            onPointerMove={event=>{if(tocDrag.current)resizeToc(tocDrag.current.width+event.clientX-tocDrag.current.x);}}
+            onPointerUp={()=>{tocDrag.current=null;}} onLostPointerCapture={()=>{tocDrag.current=null;}}
+            onKeyDown={event=>{
+              const target=event.key==='Home'?240:event.key==='End'?520:event.key==='ArrowLeft'?tocWidth-20:event.key==='ArrowRight'?tocWidth+20:null;
+              if(target!==null){event.preventDefault();resizeToc(target);}
+            }}/>
+        </>}
         {panel==='find'&&<>
           <form className="inline" onSubmit={event=>{event.preventDefault();void search();}}><input type="search" placeholder="输入关键词" aria-label="书内关键词" value={query} onChange={event=>setQuery(event.target.value)}/><button className="icon" aria-label="执行搜索"><Search size={17}/></button></form>
           {matches?.length===0&&<p className="muted">在已保存的正文中没有找到结果。</p>}

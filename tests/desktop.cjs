@@ -572,10 +572,55 @@ async function run() {
   assert.equal(await page.evaluate(async()=>!(await window.readerApi.books()).some(book=>book.title==='第一本')),true);
   assert.equal(await readFile(join(batchFolder,'第一本.txt'),'utf8'),'批量导入的原创正文。');
   log('详情取消及确认删除、清理阅读标签、原始文件保留');
+  const catalogFile=join(scratch,'目录定位验收.txt');
+  await writeFile(catalogFile,Array.from({length:180},(_,i)=>'第'+(i+1)+'章 长目录\n'+('用于验证目录宽度和定位的原创正文。'.repeat(20))).join('\n'));
+  await dialogStub('open',catalogFile);
+  await button('导入图书').first().click();
+  dialog=page.getByRole('dialog',{name:'导入图书'});
+  await dialog.getByRole('button',{name:/选择文件或拖到这里/u}).click();
+  await visible(dialog.getByRole('heading',{name:'已识别 180 章'}));
+  await button('加入书架',dialog).click();
+  await page.getByRole('searchbox',{name:'搜索目录'}).fill('第145章');
+  await page.locator('.chapter-open').filter({hasText:'第145章 长目录'}).click();
+  await visible(page.locator('.reader-article h1').getByText('第145章 长目录'));
+  await button('目录',page.getByRole('navigation',{name:'阅读工具'})).click();
+  const longToc=page.getByRole('complementary',{name:'目录面板'});
+  const selected=longToc.locator('[aria-current=true]');
+  await waitFor(()=>selected.evaluate(row=>{
+    const list=row.closest('.reader-toc').getBoundingClientRect(),bounds=row.getBoundingClientRect();
+    return bounds.top>=list.top&&bounds.bottom<=list.bottom;
+  }),'opening long catalog reveals current chapter');
+  await page.locator('.reader-scroll').evaluate(el=>{el.scrollTop=el.scrollHeight*0.35;});
+  const paragraphBeforeResize=await selectedParagraph();
+  const separator=page.getByRole('separator',{name:'调整目录宽度'});
+  const handle=await separator.boundingBox();
+  await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+  await page.mouse.down();await page.mouse.move(handle.x+handle.width/2+100,handle.y+handle.height/2,{steps:8});await page.mouse.up();
+  assert.equal(await separator.getAttribute('aria-valuenow'),'400');
+  assert.equal(Math.round(await longToc.evaluate(el=>el.getBoundingClientRect().width)),400);
+  assert.ok(Math.abs(await selectedParagraph()-paragraphBeforeResize)<=1,'resizing catalog preserves paragraph');
+  await separator.focus();await page.keyboard.press('ArrowRight');
+  assert.equal(await separator.getAttribute('aria-valuenow'),'420');
+  await page.getByRole('searchbox',{name:'搜索章节'}).fill('第1章');
+  await button('定位当前章',longToc).click();
+  assert.equal(await page.getByRole('searchbox',{name:'搜索章节'}).inputValue(),'');
+  await waitFor(()=>selected.evaluate(row=>{
+    const list=row.closest('.reader-toc').getBoundingClientRect(),bounds=row.getBoundingClientRect();
+    return bounds.top>=list.top&&bounds.bottom<=list.bottom;
+  }),'locate clears filtering and reveals current chapter');
+  await page.screenshot({path:join(outputs,'reader-toc-width-location.png')});
+  await leaveReader();
+  await button('书架',page.getByRole('navigation',{name:'主导航'})).click();
+  log('长目录自动定位、拖动及键盘调整宽度、正文位置保持、一键定位清除筛选');
   for(const method of ['window','quit']) {
     await button('打开作品 测试长篇').click();
     await button('继续阅读',page.locator('.book-page')).click();
     await visible(page.locator('.reader-article h1'));
+    if(method==='quit') {
+      await button('目录',page.getByRole('navigation',{name:'阅读工具'})).click();
+      assert.equal(await page.getByRole('separator',{name:'调整目录宽度'}).getAttribute('aria-valuenow'),'420');
+      await button('关闭侧栏').click();
+    }
     const expected=await page.locator('.reader-scroll').evaluate((el,ratio)=>{
       el.scrollTop=(el.scrollHeight-el.clientHeight)*ratio;
       const y=el.getBoundingClientRect().top+14;
