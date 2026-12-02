@@ -601,6 +601,7 @@ async function run() {
   assert.ok(Math.abs(await selectedParagraph()-paragraphBeforeResize)<=1,'resizing catalog preserves paragraph');
   await separator.focus();await page.keyboard.press('ArrowRight');
   assert.equal(await separator.getAttribute('aria-valuenow'),'420');
+  await visible(page.locator('.reader-article h1').getByText('第145章 长目录'));
   await page.getByRole('searchbox',{name:'搜索章节'}).fill('第1章');
   await button('定位当前章',longToc).click();
   assert.equal(await page.getByRole('searchbox',{name:'搜索章节'}).inputValue(),'');

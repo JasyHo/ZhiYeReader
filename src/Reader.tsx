@@ -298,6 +298,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
 
   useEffect(()=>{
     const handler=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented)return;
       if(event.ctrlKey && !event.altKey && !event.metaKey && event.key==='Tab' && tabs.length>1 && !markAnchor) {
         const index=tabs.findIndex(tab=>tab.id===bookId);
         const next=tabs[(index+(event.shiftKey?-1:1)+tabs.length)%tabs.length];
