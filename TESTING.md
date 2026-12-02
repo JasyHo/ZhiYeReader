@@ -1,5 +1,20 @@
 # 纸页阅读器验收记录
 
+## 1.5.0 在线搜书渐进显示验收
+
+2026-12-02，Windows x64。版本保持 1.5.0。功能提交 `86abfd1`，便携包测试适配提交 `c04ff0c`。
+
+- `npm.cmd run check` 通过仓库检查、35 项核心测试、类型检查及构建；`npm.cmd run test:desktop` 20 组常规桌面流程通过；`node tests/online-sources.cjs` 7 组书源管理、搜索、导入下载和断网流程通过。
+- `node tests/online-search-stream.cjs` 5 组专项通过。人为保持慢源响应不返回时，快源结果已经显示、可点击并预览目录和样章；失败源独立提示，慢源完成后结果追加在已有列表后面。
+- 搜索显示各源等待、搜索、完成、失败状态及耗时。单源采用 12 秒上限，后台最多 4 源并发；核心测试覆盖前四个慢源超时后释放位置、后面的快源仍可完成。
+- 实测停止时中止进行中的网络请求、保留已完成结果；搜索中换词会取消旧查询，迟到数据不会混入新词结果；离开页面会取消查询，等待期间不提前显示“没有找到图书”。
+- 仅重试失败书源时保留成功结果，核对成功书源请求次数没有增加。补测快速重试的结果事件与 IPC 完成通知顺序，避免结果已返回但界面遗漏。
+- 实际便携程序执行同一套 5 组搜索专项，全部通过。测试仅在独立临时进程允许受控本机书源，不改变正式程序的网络地址检查。另用旧 1.5.0 创建临时书库，核对更新后正文、进度、自定义背景、书签与已读保留，目录宽度、预加载设置和退出续读也通过复测。
+
+原 `release/1.5.0/` 程序仍在运行，本次保持原包，试用成品位于 `release/1.5.0-search-trial-86abfd1/ZhiYeReader-win32-x64/ZhiYeReader.exe`。该目录附有 `build-manifest.json`，记录包内版本、源码提交及 EXE／ASAR 的 SHA-256。未推送或正式发布，未打开用户日常书库。
+
+截图：`test-results/progressive-search.png`、`test-results/packaged-progressive-search.png`。实际程序复测命令：`node tests/online-search-stream.cjs --exe=release/1.5.0-search-trial-86abfd1/ZhiYeReader-win32-x64/ZhiYeReader.exe`。
+
 ## 1.5.0 退出保存、目录宽度与章节预加载验收
 
 2026-12-02，Windows x64。仍在现有 1.5.0 上更新，未更改版本号。源码提交 `16cec48` 通过 `npm.cmd run check`（31 项核心测试、类型检查和构建）及 `npm.cmd run test:desktop`（20 组桌面流程）。
