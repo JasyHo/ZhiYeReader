@@ -212,6 +212,7 @@ function handlers() {
       return result;
     },
     chapter: (id, fetchMissing) => fetchMissing ? downloads.open(id) : library.chapter(id),
+    preload: (book,chapter,count) => {void downloads.preload(book,chapter,count).catch(()=>{});},
     enqueue: (id, ids) => downloads.enqueue(id, ids),
     jobs: () => downloads.list(),
     jobAction: (action, id) => downloads.change(action, id),
@@ -222,7 +223,7 @@ function handlers() {
     },
     addEdition: async (id, url) => library.addEdition(id, await sourceRegistry.catalogForUrl(url)),
     switchEdition: async (id, url) => library.switchEdition(id, await sourceRegistry.catalogForUrl(url)),
-    clearDownloads: id => library.clearDownloads(id),
+    clearDownloads: id => {downloads.cancelPreload(id);return library.clearDownloads(id);},
     progress: (id, chapter, anchor) => { library.saveProgress(id, chapter, anchor); },
     style: id => library.getStyle(id),
     saveStyle: (id, style) => library.putStyle(id, style),

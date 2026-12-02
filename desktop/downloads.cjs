@@ -8,6 +8,8 @@ class Downloads {
     this.active = new Map();
     this.running = false;
     this.closed = false;
+    this.preloadTicket=0;
+    this.preloadBook=null;
   }
 
   enqueue(book, ids) {
@@ -29,6 +31,7 @@ class Downloads {
   }
 
   change(action, book) {
+    if(action==='pause')this.cancelPreload(book);
     const constraints = book ? ' AND chapter_id IN (SELECT id FROM chapters WHERE book_id=?)' : '';
     const args = book ? [book] : [];
     const commands = {
@@ -48,6 +51,25 @@ class Downloads {
     if (!item) throw new Error('这个章节已不存在。');
     if (!item.body && item.url) await this.download(item);
     return this.library.chapter(id);
+  }
+
+  cancelPreload(book) {
+    if(!book||book===this.preloadBook) {++this.preloadTicket;this.preloadBook=null;}
+  }
+
+  async preload(book,chapter,count) {
+    const ticket=++this.preloadTicket;
+    this.preloadBook=book;
+    const limit=Number.isFinite(count)?Math.max(0,Math.min(3,Math.floor(count))):0;
+    if(this.closed||!limit)return;
+    const current=this.library.get("SELECT c.ordinal FROM chapters c JOIN books b ON c.book_id=b.id WHERE c.id=? AND c.book_id=? AND b.source='web'",chapter,book);
+    if(!current)return;
+    const next=this.library.all('SELECT id,body FROM chapters WHERE book_id=? AND ordinal>? ORDER BY ordinal LIMIT ?',book,current.ordinal,limit);
+    for(const row of next) {
+      if(this.closed||ticket!==this.preloadTicket)return;
+      if(row.body)continue;
+      try {await this.open(row.id);} catch { /* A failed background chapter must not interrupt reading. */ }
+    }
   }
 
   download(item) {
@@ -93,7 +115,7 @@ class Downloads {
     }
   }
 
-  close() { this.closed = true; }
+  close() { this.closed = true;this.cancelPreload(); }
 }
 
 module.exports = { Downloads };

@@ -144,6 +144,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   },[bookId,startId,open,persist,saveReadingTime]);
 
   const webBook=detail?.book.source==='web';
+  const readable=Boolean(chapter?.paragraphs);
+  useEffect(()=>{
+    if(!webBook||!readable||!chapter?.id)return;
+    void api.preload(bookId,chapter.id,style.preloadCount).catch(error=>report(errorText(error)));
+    return()=>{void api.preload(bookId,chapter.id,0).catch(()=>{});};
+  },[bookId,chapter?.id,readable,style.preloadCount,webBook,report]);
   useEffect(()=>{
     if(panel!=='toc'||!webBook)return;
     let live=true;

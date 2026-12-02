@@ -81,6 +81,10 @@ async function run() {
   scratch=await mkdtemp(join(tmpdir(),'zhiye-e2e-'));
   const origin=await web.start();
   await launch(origin);
+  await page.evaluate(async()=>{
+    const saved=await window.readerApi.style(null);
+    await window.readerApi.saveStyle(null,{...saved.style,preloadCount:0});
+  });
   await button('添加示例小说').click();
   await visible(page.getByRole('heading',{name:'雨停之前',exact:true}));
   await button('返回').click();
@@ -368,6 +372,52 @@ async function run() {
   await visible(page.locator('.reader-article h1').getByText('第1章 雾中的来信'));
   await visible(toc);
   await page.screenshot({path:join(outputs,'reader-toc-enhancements.png')});
+  web.state.count=10;
+  await page.evaluate(async()=>{
+    const book=(await window.readerApi.books()).find(row=>row.title==='离线演示小说');
+    await window.readerApi.refresh(book.id);
+  });
+  const seventh=toc.locator('.reader-toc button').filter({hasText:'第7章 雾中的来信'});
+  await visible(seventh);
+  await seventh.click();
+  await visible(page.locator('.reader-article h1').getByText('第7章 雾中的来信'));
+  await button('阅读设置').click();
+  const preloadChoice=page.getByRole('combobox',{name:'章节预加载'});
+  assert.equal(await preloadChoice.inputValue(),'0');
+  await preloadChoice.selectOption('2');
+  await waitFor(()=>page.evaluate(async()=>{
+    const book=(await window.readerApi.books()).find(row=>row.title==='离线演示小说');
+    const detail=await window.readerApi.detail(book.id);
+    return detail.chapters[7].state==='ready'&&detail.chapters[8].state==='ready';
+  }),'next two chapters preloaded');
+  assert.equal(await page.evaluate(async()=>{
+    const book=(await window.readerApi.books()).find(row=>row.title==='离线演示小说');
+    return (await window.readerApi.detail(book.id)).chapters[9].state;
+  }),'available');
+  await preloadChoice.selectOption('0');
+  const cachedRequests=web.state.requests.get('/other/8');
+  await button('目录',page.getByRole('navigation',{name:'阅读工具'})).click();
+  await toc.locator('.reader-toc button').filter({hasText:'第8章 雾中的来信'}).click();
+  await visible(page.locator('.reader-article h1').getByText('第8章 雾中的来信'));
+  assert.equal(web.state.requests.get('/other/8'),cachedRequests);
+  await toc.locator('.reader-toc button').filter({hasText:'第9章 雾中的来信'}).click();
+  await visible(page.locator('.reader-article h1').getByText('第9章 雾中的来信'));
+  web.state.fail.add(10);
+  await button('阅读设置').click();
+  await preloadChoice.selectOption('1');
+  await waitFor(()=>page.evaluate(async()=>(await window.readerApi.jobs()).some(row=>row.title==='第10章 雾中的来信'&&row.state==='failed')),'preload failure recorded');
+  await visible(page.locator('.reader-article h1').getByText('第9章 雾中的来信'));
+  assert.equal(await page.getByRole('alert').count(),0);
+  web.state.fail.clear();
+  await preloadChoice.selectOption('0');
+  await preloadChoice.selectOption('1');
+  await waitFor(()=>page.evaluate(async()=>(await window.readerApi.jobs()).some(row=>row.title==='第10章 雾中的来信'&&row.state==='done')),'preload can be retried');
+  await page.screenshot({path:join(outputs,'reader-preload-settings.png')});
+  await preloadChoice.selectOption('0');
+  await button('目录',page.getByRole('navigation',{name:'阅读工具'})).click();
+  await toc.locator('.reader-toc button').filter({hasText:'第1章 雾中的来信'}).click();
+  await visible(page.locator('.reader-article h1').getByText('第1章 雾中的来信'));
+  log('预加载开关和数量、仅取后续两章、缓存直接换章、失败不打断阅读与重试');
   await leaveReader();
   await button('设置',page.getByRole('navigation',{name:'主导航'})).click();
   log('目录字数、空心圆与下载勾选、下载失败重试、后台下载刷新、点击换章保持展开');

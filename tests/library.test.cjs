@@ -308,6 +308,63 @@ test('下载任务：暂停、继续、失败重试、检查更新、无重复�
   assert.equal(database.detail(id).book.total,4);
 });
 
+test('章节预加载：只取后续指定章数，复用缓存，失败不中断当前进度',async t=>{
+  const {database}=testDatabase(t);
+  const manifest={key:'web:preload',source:'web',title:'预加载验收',author:'',categories:'',description:'',url:'https://example.com/book',
+    chapters:Array.from({length:6},(_,i)=>({key:String(i),title:'第'+i+'章',url:'https://example.com/'+i}))};
+  const {id}=database.add(manifest);
+  const rows=database.detail(id).chapters;
+  database.setBody(rows[0].id,['正在阅读的正文。']);
+  database.setBody(rows[1].id,['已缓存的下一章。']);
+  database.saveProgress(id,rows[0].id,{paragraph:0,offset:2,percent:30});
+  const calls=[];
+  const queue=new Downloads(database,null,0,async item=>{
+    calls.push(item.id);
+    if(item.id===rows[2].id)throw new Error('模拟预加载失败');
+    return {paragraphs:['提前缓存的正文。']};
+  });
+  t.after(()=>queue.close());
+  await queue.preload(id,rows[0].id,0);
+  assert.deepEqual(calls,[]);
+  await queue.preload(id,rows[0].id,3);
+  assert.deepEqual(calls,[rows[2].id,rows[3].id]);
+  assert.equal(database.chapter(rows[3].id).state,'ready');
+  assert.equal(database.chapter(rows[4].id).state,'available');
+  assert.equal(database.detail(id).position.chapter_id,rows[0].id);
+  assert.equal(database.detail(id).position.offset,2);
+  assert.equal(queue.list().find(row=>row.chapter_id===rows[2].id).state,'failed');
+  assert.equal(validStyle({}).preloadCount,2);
+  assert.equal(validStyle({preloadCount:99}).preloadCount,3);
+  assert.equal(validStyle({preloadCount:-2}).preloadCount,0);
+  assert.equal(validStyle({preloadCount:1.8}).preloadCount,1);
+});
+
+test('章节预加载：前台打开共用同一请求，关闭预加载或暂停后不再取后续章节',async t=>{
+  const {database}=testDatabase(t);
+  const {id}=database.add({key:'web:cancel-preload',source:'web',title:'取消预加载',author:'',categories:'',description:'',url:'https://example.com/book',
+    chapters:Array.from({length:5},(_,i)=>({key:String(i),title:'第'+i+'章',url:'https://example.com/'+i}))});
+  const rows=database.detail(id).chapters;
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  let calls=0;
+  const queue=new Downloads(database,null,0,async()=>{++calls;await gate;return {paragraphs:['一份共用的缓存正文。']};});
+  t.after(()=>queue.close());
+  const background=queue.preload(id,rows[0].id,3);
+  const foreground=queue.open(rows[1].id);
+  await queue.preload(id,rows[0].id,0);
+  release();await background;
+  assert.equal((await foreground).state,'ready');
+  assert.equal(calls,1);
+  assert.equal(database.chapter(rows[2].id).state,'available');
+  await queue.preload(id,rows[1].id,1);
+  assert.equal(calls,2);
+  const pending=queue.preload(id,rows[1].id,3);
+  queue.change('pause',id);
+  await pending;
+  assert.equal(database.chapter(rows[3].id).state,'ready');
+  assert.equal(database.chapter(rows[4].id).state,'available');
+});
+
 test('备用书源：按唯一标题保留章节身份、已保存正文、进度和书签',async t=>{
   const {database}=testDatabase(t);
   const fixture=novelFixture();

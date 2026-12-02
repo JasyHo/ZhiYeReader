@@ -6,7 +6,7 @@ const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
 
-const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32 });
+const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32, preloadCount: 2 });
 const themes = ['paper', 'white', 'green', 'night', 'custom'];
 const fonts = ['song', 'hei', 'kai', 'system'];
 const tabs = {
@@ -33,6 +33,7 @@ function validStyle(value = {}) {
   if (value.mode === 'page') result.mode = 'page';
   if (['simplified','traditional'].includes(value.script)) result.script = value.script;
   if (typeof value.indent === 'boolean') result.indent = value.indent;
+  if (Number.isFinite(value.preloadCount)) result.preloadCount=Math.max(0,Math.min(3,Math.floor(value.preloadCount)));
   for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120]]) {
     if (Number.isFinite(value[key])) result[key] = Math.max(min, Math.min(max, value[key]));
   }

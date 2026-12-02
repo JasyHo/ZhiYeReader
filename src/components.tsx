@@ -114,6 +114,9 @@ export function StyleControls({value, change, reset}: {value:Style;change:(style
     <label className="field-group">阅读模式<select value={value.mode} onChange={event=>change({...value,mode:event.target.value as Style['mode']})}>
       <option value="scroll">连续滚动</option><option value="page">逐屏翻页</option>
     </select></label>
+    <label className="field-group">章节预加载<select value={value.preloadCount} onChange={event=>change({...value,preloadCount:Number(event.target.value)})}>
+      <option value={0}>关闭</option><option value={1}>后续 1 章</option><option value={2}>后续 2 章</option><option value={3}>后续 3 章</option>
+    </select><small className="background-hint">仅网络小说生效，正在下载的章节会继续完成。</small></label>
     <button className="secondary" type="button" onClick={reset}>恢复默认样式</button>
   </div>;
 }
