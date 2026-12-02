@@ -1,5 +1,17 @@
 # 纸页阅读器验收记录
 
+## 1.5.0 退出保存、目录宽度与章节预加载验收
+
+2026-12-02，Windows x64。仍在现有 1.5.0 上更新，未更改版本号。源码提交 `16cec48` 通过 `npm.cmd run check`（31 项核心测试、类型检查和构建）及 `npm.cmd run test:desktop`（20 组桌面流程）。
+
+- 退出时先通知阅读页保存最后的位置，并等待进度、阅读时间和待写设置完成，再关闭窗口和书库。实测滚动后立即正常关窗、调用应用退出、重启后续读，未出现原来的保存顺序报错；模拟保存失败时保留窗口并提示。
+- 正文目录边界支持鼠标拖动，以及方向键、Home、End 调整，范围为 240～520 px，宽度重启后保留。用 180 章目录核对自动定位当前章、一键清除筛选并定位、调整宽度保持正文位置；目录方向键不会同时触发换章。
+- 网络小说默认预加载后续 2 章，阅读设置中可关闭或选 1～3 章。实测只取指定范围、复用缓存与进行中的同一请求、关闭或暂停后停止后续章节、预加载失败保留当前正文，以及重新启用后重试。正在下载的一章允许完成。
+- 新便携包与上一份 1.5.0 试用包使用同一份独立临时书库完成更新检查，正文、段内位置、自定义背景、书签与已读均保留。实际程序中核对目录定位和宽度记忆、预加载设置重启保留，以及滚动后立即关窗和应用退出后的续读。
+- 成品已放回 `release/1.5.0/ZhiYeReader-win32-x64/ZhiYeReader.exe`；原该目录的程序留存在 `release/local-backups/1.5.0-before-16cec48/`，上一份 `release/1.5.0-preview-8fa9e69/` 未动。最终入口另通过 `node tests/smoke-packaged.cjs` 启动、阅读、滚动、书单与损坏文件提示检查。`release/1.5.0/build-manifest.json` 记录源码提交及程序、ASAR 的 SHA-256。
+
+测试未打开用户日常书库，未推送或正式发布。截图见 `test-results/reader-toc-width-location.png`、`test-results/packaged-reader150-toc.png` 和 `test-results/packaged-reader150-preload.png`。退出生命周期参考 [Electron app](https://www.electronjs.org/docs/latest/api/app#event-before-quit) 与 [BrowserWindow close](https://www.electronjs.org/docs/latest/api/browser-window#event-close)。
+
 ## 1.5.0 自定义背景、章节信息与目录验收
 
 2026-12-02，Windows x64。`npm.cmd run check` 通过仓库检查、29 项核心测试、类型检查及构建；`npm.cmd run test:desktop` 16 组桌面流程通过。测试使用独立临时书库和本机模拟书源。
