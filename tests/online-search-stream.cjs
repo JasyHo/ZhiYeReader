@@ -31,9 +31,9 @@ async function main() {
   if(executablePath) {
     // Only this isolated test process permits the controlled localhost fixture.
     await app.evaluate(({app},origin)=>{
-      const {join}=require('node:path');
-      const {SourceRegistry}=require(join(app.getAppPath(),'desktop/book-sources.cjs'));
-      const {createFetcher}=require(join(app.getAppPath(),'desktop/sources.cjs'));
+      const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json');
+      const {SourceRegistry}=load('./desktop/book-sources.cjs');
+      const {createFetcher}=load('./desktop/sources.cjs');
       const original=SourceRegistry.prototype.search;
       SourceRegistry.prototype.search=function(...args) {this.fetchPage=createFetcher({localOrigin:origin});return original.apply(this,args);};
     },origin);
