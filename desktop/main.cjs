@@ -146,6 +146,7 @@ function handlers() {
       return enabled ? autoUpdate() : 0;
     },
     detail: id => library.detail(id),
+    deleteBook: id => library.deleteBook(id),
     sample: () => library.add(sampleBook()),
     updateBook: (id, changes) => library.updateBook(id, changes),
     choose: async () => {

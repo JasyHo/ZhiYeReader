@@ -56,6 +56,7 @@ interface ReaderApi {
   autoCheck(): Promise<boolean>;
   setAutoCheck(enabled:boolean): Promise<number>;
   detail(id: string): Promise<Detail>;
+  deleteBook(id:string):Promise<boolean>;
   sample(): Promise<SavedBook>;
   updateBook(id: string, changes: BookEdit): Promise<Detail>;
   choose(): Promise<{kind:'single';preview:Preview} | PickedBatch | null>;

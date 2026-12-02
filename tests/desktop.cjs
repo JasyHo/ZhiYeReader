@@ -458,6 +458,24 @@ async function run() {
   await button('完成',dialog).click();
   await visible(button('打开作品 拖入-归来'));
   log('多文件选择、从文件夹和拖拽批量导入，按文件处理重复与损坏');
+  await button('打开作品 拖入-归来').click();
+  await button('开始阅读').click();
+  await visible(page.locator('.reader-article h1'));
+  await leaveReader();
+  await visible(button('关闭 拖入-归来 标签'));
+  await button('删除书籍').click();
+  let deletion=page.getByRole('dialog',{name:'删除书籍'});
+  await button('取消',deletion).click();
+  await visible(page.getByRole('heading',{name:'拖入-归来',exact:true}));
+  await button('删除书籍').click();
+  deletion=page.getByRole('dialog',{name:'删除书籍'});
+  await button('确认删除',deletion).click();
+  await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
+  await waitFor(async()=>await button('打开作品 拖入-归来').count()===0,'book deletion');
+  assert.equal(await button('关闭 拖入-归来 标签').count(),0);
+  assert.equal(await page.evaluate(async()=>!(await window.readerApi.books()).some(book=>book.title==='拖入-归来')),true);
+  assert.equal(await readFile(join(batchFolder,'第一本.txt'),'utf8'),'批量导入的原创正文。');
+  log('详情取消及确认删除、清理阅读标签、原始文件保留');
   assert.deepEqual(failures,[]);
 }
 

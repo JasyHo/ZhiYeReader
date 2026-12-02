@@ -273,6 +273,7 @@ export function App() {
       </div>
       <div className="screen" key={detail??page}>
       {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report}
+        deleted={()=>{setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();}}
         read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections}/>:
       page==='shelf'?<section className="content shelf-page">
         <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>{!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}</div>

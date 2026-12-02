@@ -185,7 +185,7 @@ label { line-height: 1.45; }
 .source-row-main input { flex-shrink:0; margin-top:4px; }
 .source-row-main > div { min-width:0; }
 .source-row.selected { border-color:var(--accent); background:var(--accent-soft); }
-.source-delete { color:#9b293b; }
+.source-delete,.book-delete { color:#9b293b; }
 .source-row h2 { font-size:16px; }
 .source-row p { font-size:12px; margin-top:5px; }
 .source-row .actions { flex-shrink:0; }

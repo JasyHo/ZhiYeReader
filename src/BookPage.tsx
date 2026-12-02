@@ -1,10 +1,10 @@
 import {useEffect,useState} from 'react';
-import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw} from 'lucide-react';
+import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw, Trash2} from 'lucide-react';
 import {Cover,Dialog,formatSize} from './components';
 import {BookCollections} from './Collections';
 import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail} from './types';
 
-export function BookPage({id,back,read,report,collections,collectionsChanged}:{id:string;back:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
+export function BookPage({id,back,deleted,read,report,collections,collectionsChanged}:{id:string;back:()=>void;deleted:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
   const [detail,setDetail]=useState<Detail>();
   const [error,setError]=useState('');
   const [query,setQuery]=useState('');
@@ -19,6 +19,7 @@ export function BookPage({id,back,read,report,collections,collectionsChanged}:{i
   const [sourceOpen,setSourceOpen]=useState(false);
   const [busy,setBusy]=useState(false);
   const [confirm,setConfirm]=useState(false);
+  const [confirmDelete,setConfirmDelete]=useState(false);
   const [exportDialog,setExportDialog]=useState(false);
   const [collectionDialog,setCollectionDialog]=useState(false);
   useEffect(()=>{
@@ -34,6 +35,15 @@ export function BookPage({id,back,read,report,collections,collectionsChanged}:{i
       const result=await task();
       if(message) {const label=message(result);if(label)report(label);}
       setDetail(await api.detail(id));
+    } catch(e) {setError(errorText(e));}
+    finally {setBusy(false);}
+  }
+  async function removeBook() {
+    setBusy(true);setError('');
+    try {
+      await api.deleteBook(id);
+      report('已删除书籍');
+      deleted();
     } catch(e) {setError(errorText(e));}
     finally {setBusy(false);}
   }
@@ -72,6 +82,7 @@ export function BookPage({id,back,read,report,collections,collectionsChanged}:{i
       <button className="plain" onClick={()=>void perform(()=>api.updateBook(id,{pinned:book.pinned?0:1}))}>{book.pinned?'取消置顶':'置顶'}</button>
       <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
       <button className="plain" disabled={!book.saved} onClick={()=>setExportDialog(true)}>导出</button>
+      <button className="plain book-delete" disabled={busy} onClick={()=>{setError('');setConfirmDelete(true);}}><Trash2 size={15}/>删除书籍</button>
       {book.url&&<><button className="plain" onClick={()=>void perform(()=>api.openLink(book.url))}><ExternalLink size={15}/>打开原站</button>
         <button className="plain" onClick={()=>setSourceOpen(true)}>备用书源</button><button className="plain" disabled={!book.saved} onClick={()=>setConfirm(true)}>清理缓存</button></>}
     </div>
@@ -113,6 +124,12 @@ export function BookPage({id,back,read,report,collections,collectionsChanged}:{i
     {confirm&&<Dialog title="清理离线正文" close={()=>setConfirm(false)}>
       <p>清理这本书下载的章节正文？书架、书签和进度会继续保留。</p>
       <div className="dialog-actions"><button className="secondary" onClick={()=>setConfirm(false)}>取消</button><button className="danger" onClick={()=>{setConfirm(false);void perform(()=>api.clearDownloads(id),count=>'已清理 '+count+' 章');}}>清理</button></div>
+    </Dialog>}
+    {confirmDelete&&<Dialog title="删除书籍" close={()=>{if(!busy)setConfirmDelete(false);}}>
+      <p>从书架删除《{book.title}》？该书的本地正文、下载任务、书签和阅读进度会一并删除。</p>
+      {error&&<p className="error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirmDelete(false)}>取消</button>
+        <button className="danger" disabled={busy} onClick={()=>void removeBook()}>确认删除</button></div>
     </Dialog>}
     {exportDialog&&<Dialog title="导出已离线章节" close={()=>setExportDialog(false)}>
       <p>当前保存了 {book.saved} / {book.total} 章。请选择适合的格式。</p>

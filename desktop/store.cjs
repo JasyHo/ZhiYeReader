@@ -198,6 +198,16 @@ class Library {
     });
   }
 
+  deleteBook(id) {
+    return this.transaction(()=>{
+      const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
+      if(!deleted)return false;
+      this.run('DELETE FROM settings WHERE key IN (?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id);
+      this.putSetting('reading-tabs',this.workspaceTabs());
+      return true;
+    });
+  }
+
   updateBook(id, fields) {
     const book = this.detail(id).book;
     const title = String(fields.title ?? book.title).trim().slice(0,160);
