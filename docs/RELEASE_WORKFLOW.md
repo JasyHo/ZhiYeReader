@@ -33,6 +33,34 @@ Git 凭据由 Git Credential Manager 保存，不写进项目。GitHub CLI（`gh
 
 ## 3. 日常开发与推送
 
+### 每项修改都建立本地存档
+
+每完成一项明确的修改并通过相关测试或检查，立即提交到本地 Git，无需逐次询问，也不等到上传 GitHub 时再提交。一个功能较大时，按可独立验收的小项分开提交。保存文件只是写入硬盘；`git add` 是准备提交；`git commit` 才建立本地存档；`git push` 才上传到 GitHub。Git 没有标准的 `git save` 命令。
+
+开始前用 `git status --short --branch` 核对分支和未提交改动。已在该任务的开发分支时继续使用；只有工作区干净、准备开始新任务时，才按下例切回 main、拉取并新建分支。保留其他任务和他人的改动，不能为切换分支丢弃或顺手提交这些内容。
+
+每项修改依次执行：
+
+| 步骤 | 操作 | 目的 |
+| --- | --- | --- |
+| 1 | `git status --short --branch` | 核对当前分支、修改和新增文件 |
+| 2 | 修改文件，执行 `git diff` | 审查已跟踪文件的逐行变化；新增文件另行打开审查 |
+| 3 | 运行本项相关测试或检查 | 验证修改结果；失败则先排查、修复和重测 |
+| 4 | `git add <本项文件>` | 只选择本项已经验收的内容；同一文件混有其他任务时用 `git add -p` 选择差异块 |
+| 5 | `git diff --cached`、`git diff --cached --check` | 确认暂存内容、排除误提交并检查差异格式 |
+| 6 | `git commit -m "类型: 具体变化"` | 立即建立一个清楚的本地存档 |
+| 7 | `git log -3 --oneline`、`git status --short --branch` | 确认提交号以及仍未提交的内容 |
+
+源码修改按影响范围选择核心、构建、桌面或书源测试；推送源码前仍须执行 `npm.cmd run check`。仅修改文档时，检查内容一致性、文档链接与差异格式即可。任务未完成、检查失败或受外部条件阻碍时，如实说明原因，不能把尚未验收的内容当作已完成提交。测试代码也与对应修复一起审查和提交。
+
+例如本项目的提交 `1a9e8a2`，在书源测试和升级检查通过后，只提交了 `tests/online-sources.cjs`、`tests/upgrade.cjs` 和验收说明，记录为“ci: 等待书源异步启停并重试临时书库清理”。以后每一项完成的修改都按同样方式留下本地记录。
+
+### 按需推送、合并和发布
+
+完成本地提交后，推送 GitHub、合并 PR 和正式发布分别按用户要求和既定流程执行。本地已经 commit 不等于已经上传或发布；每次反馈应说明改动、检查结果、本地提交号、是否推送和是否发布。
+
+下例展示从干净工作区开始一个新任务，到提交、推送和创建 PR 的完整过程：
+
 ```powershell
 git status
 git switch main
@@ -45,7 +73,10 @@ npm.cmd run test:desktop
 git diff
 git add <本次修改的文件>
 git diff --cached
+git diff --cached --check
 git commit -m "fix: 修复阅读位置恢复"
+git log -3 --oneline
+git status --short --branch
 git push -u origin fix/reading-position
 gh pr create --base main --fill
 ```
