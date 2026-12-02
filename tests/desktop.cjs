@@ -35,6 +35,8 @@ async function launch(origin) {
     timeout:25000
   });
   page=await electron.firstWindow();
+  // CI 的桌面可能小于应用默认窗口；固定视口以验收桌面排版。
+  await page.setViewportSize({width:1320,height:850});
   page.on('pageerror',error=>failures.push(error.message));
   page.on('dialog',value=>void value.dismiss());
   await page.waitForLoadState('networkidle');

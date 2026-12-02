@@ -34,7 +34,7 @@ const chapters = [
 
 function sampleBook() {
   return { key: 'sample:rain', source: 'sample', url: '', title: '雨停之前', author: '纸页编辑部',
-    categories: '短篇', description: '一封没有寄件人的信、一把铜钥匙，以及一座雨后重开的旧书室。随软件附带的原创试读。', 
+    categories: '短篇', description: '一封没有寄件人的信、一把铜钥匙，以及一座雨后重开的旧书室。随软件附带的原创试读。',
     chapters: chapters.map((paragraphs, index) => ({ title: titles[index], key: String(index), paragraphs })) };
 }
 

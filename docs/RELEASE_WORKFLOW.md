@@ -89,7 +89,28 @@ git push origin v1.3.0
 
 `Release Windows` 工作流会检查标签与版本、CHANGELOG 和 main 历史，重新运行核心测试、构建及桌面测试，再打包、启动实际 EXE，并从上一稳定版程序建立临时书库做升级测试。通过后生成带版本的 ZIP、SHA-256、manifest.json，创建草稿 Release 并上传附件，上传全部成功后才正式发布。版本清单以 Releases 为后续发布事实来源；`docs/releases/index.json` 仅记录本次导入的三个旧版。
 
-发布失败时保留失败日志和原标签。修代码需发新修订版本；仅基础设施临时失败且代码未变时，可以在 Actions 页面重跑。同一标签不会覆盖已有附件；如果留下草稿，先核对已上传文件，按记录补齐，避免盲目重跑或删除附件。发布后检查下载页的三个附件及在线 CI 结果，再按第 4 节实际升级。
+发布在全仓库串行执行，新版本必须大于当前稳定版；发布前再次检查稳定版没有变化，避免旧任务把 latest 改回旧版。生成的原始附件另存为 Actions 的 `release-bundle-vX.Y.Z-attempt-N`，N 是该运行的尝试次数，保留 30 天，重跑也不覆盖旧 bundle。
+
+发布失败时保留日志和原标签。修代码需发新修订版本。仅基础设施临时失败、代码未变且尚未创建草稿时，可以在 Actions 页面重跑。若已经留下草稿，工作流会早停，按下面步骤恢复，不能重建另一份包覆盖原附件：
+
+1. 从失败运行下载原始 bundle（替换运行编号和版本）：
+
+   ```powershell
+   gh run download <失败运行编号> -n release-bundle-v1.3.0-attempt-1 --dir release/recovery/1.3.0
+   ```
+
+2. 选择实际留下草稿的那次 attempt。读取 bundle 的 `manifest.json`，确认版本、ZIP 的 SHA-256 和同名 `.sha256` 一致。核对失败运行的核心、桌面、发布程序与升级测试均已通过，且其源码提交就是该标签。
+3. 查询草稿附件，使用 `Get-FileHash` 计算 bundle 中三个文件的 SHA-256，与远端每个已有附件的 `digest`（去掉 `sha256:` 前缀）及字节数逐一比对：
+
+   ```powershell
+   gh api repos/JasyHo/ZhiYeReader/releases/tags/v1.3.0 --jq '.assets[] | {name,size,digest}'
+   Get-ChildItem release/recovery/1.3.0 -File | Get-FileHash -Algorithm SHA256
+   ```
+
+4. 只上传缺失的文件，例如：`gh release upload v1.3.0 release/recovery/1.3.0/manifest.json`。不使用 `--clobber`。遇到已有附件与原 bundle 不一致，停止恢复，保留证据并排查。
+5. 再次核对远端三个附件全部齐全、digest 和字节数吻合，且 latest 仍是本次升级测试使用的上一稳定版。确认后执行 `gh release edit v1.3.0 --draft=false --latest`。若已有更新的稳定版，不能将旧版设为 latest。
+
+如果原 bundle 已过期且无法找回，保留草稿和失败记录，使用新的修订号重新发布。发布成功后检查下载页的三个附件及在线 CI 结果，再按第 4 节实际升级。1.3.0 在这些命令中仅作示例，当前仍未发布。
 
 ## 6. 回滚
 
