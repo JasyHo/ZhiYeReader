@@ -9,9 +9,9 @@ export type SourceChange = {changed:number;blocked:number;items:SourceItem[]};
 export type SourceImport = {added:number;updated:number;skipped:number;limited:number;disabled:number;errors:string[];items:SourceItem[]};
 export type Collection = {id:string;name:string;bookIds:string[]};
 export type PickedBatch = {kind:'batch';token:string;names:string[]};
-export type Theme = 'paper' | 'white' | 'green' | 'night';
+export type Theme = 'paper' | 'white' | 'green' | 'night' | 'custom';
 export type Font = 'song' | 'hei' | 'kai' | 'system';
-export type Style = { font: Font; size: number; line: number; gap: number; indent: boolean; width: number; theme: Theme; mode: 'scroll' | 'page'; script: ReadingScript; scrollSpeed: number };
+export type Style = { font: Font; size: number; line: number; gap: number; indent: boolean; width: number; theme: Theme; backgroundImage: string; mode: 'scroll' | 'page'; script: ReadingScript; scrollSpeed: number };
 export type Anchor = { paragraph: number; offset: number; percent: number };
 export type Position = Anchor & { chapter_id: string; updated: number };
 export type Book = { id: string; title: string; author: string; categories: string; description: string; has_cover: number; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
@@ -97,6 +97,6 @@ interface ReaderApi {
 declare global { interface Window { readerApi: ReaderApi } }
 
 export const api = window.readerApi;
-export const defaultStyle: Style = { font:'song', size:20, line:1.85, gap:0.8, indent:true, width:740, theme:'paper', mode:'scroll', script:'original', scrollSpeed:32 };
+export const defaultStyle: Style = { font:'song', size:20, line:1.85, gap:0.8, indent:true, width:740, theme:'paper', backgroundImage:'', mode:'scroll', script:'original', scrollSpeed:32 };
 export const sourceLabel = { sample:'示例短篇', txt:'本地 TXT', epub:'本地 EPUB', web:'网页书源' };
 export const errorText = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u,'');

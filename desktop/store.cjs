@@ -5,8 +5,8 @@ const { isSudu } = require('./sources.cjs');
 const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 
-const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', mode: 'scroll', script: 'original', scrollSpeed: 32 });
-const themes = ['paper', 'white', 'green', 'night'];
+const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32 });
+const themes = ['paper', 'white', 'green', 'night', 'custom'];
 const fonts = ['song', 'hei', 'kai', 'system'];
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
@@ -25,6 +25,9 @@ const tabs = {
 function validStyle(value = {}) {
   const result = { ...defaults };
   if (themes.includes(value.theme)) result.theme = value.theme;
+  if (typeof value.backgroundImage === 'string' && value.backgroundImage.length <= 7 * 1024 * 1024 &&
+      /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/iu.test(value.backgroundImage)) result.backgroundImage = value.backgroundImage;
+  if (result.theme === 'custom' && !result.backgroundImage) result.theme = 'paper';
   if (fonts.includes(value.font)) result.font = value.font;
   if (value.mode === 'page') result.mode = 'page';
   if (['simplified','traditional'].includes(value.script)) result.script = value.script;

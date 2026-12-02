@@ -303,7 +303,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const css={
     '--reading-font':fontFamilies[style.font], '--reading-size':style.size+'px',
     '--reading-line':style.line, '--reading-gap':style.gap+'em',
-    '--reading-indent':style.indent?'2em':'0', '--reading-width':style.width+'px'
+    '--reading-indent':style.indent?'2em':'0', '--reading-width':style.width+'px',
+    '--reading-background':style.theme==='custom'&&style.backgroundImage?`url("${style.backgroundImage}")`:'none'
   } as CSSProperties;
   return <section className={'reader theme-'+style.theme} data-testid="reader" style={css}>
     <header className="reader-top">

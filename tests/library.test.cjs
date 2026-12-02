@@ -60,6 +60,29 @@ test('书架：重复导入、状态和置顶、位置持久化、全局与单�
   } finally {reopened.close();}
 });
 
+test('自定义背景：样式隔离、重开与备份恢复，旧设置和无效图片回退',t=>{
+  const {database,path}=testDatabase(t);
+  const {id}=database.add(sampleBook());
+  const backgroundImage='data:image/png;base64,'+coverPng.toString('base64');
+  database.putStyle(null,{theme:'custom',backgroundImage});
+  database.putStyle(id,{theme:'night',backgroundImage});
+  const reopened=new Library(path);
+  try {
+    assert.equal(reopened.getStyle(null).style.backgroundImage,backgroundImage);
+    assert.equal(reopened.getStyle(null).style.theme,'custom');
+    assert.equal(reopened.getStyle(id).style.theme,'night');
+  } finally {reopened.close();}
+  const backup=database.backup();
+  database.putStyle(null,{});
+  database.restore(backup);
+  assert.equal(database.getStyle(null).style.backgroundImage,backgroundImage);
+  assert.equal(database.putStyle(id,null).style.theme,'custom');
+  assert.equal(validStyle({theme:'custom',backgroundImage:'https://example.com/image.png'}).theme,'paper');
+  assert.equal(validStyle({theme:'custom',backgroundImage:'data:image/svg+xml;base64,AAAA'}).backgroundImage,'');
+  assert.equal(validStyle({theme:'custom',backgroundImage:'data:image/png;base64,'+'A'.repeat(7*1024*1024)}).theme,'paper');
+  assert.equal(validStyle({theme:'green'}).backgroundImage,'');
+});
+
 test('检索、书签和备份：短中文关键词、笔记和恢复失败回滚',t=>{
   const {database}=testDatabase(t);
   const {id}=database.add(sampleBook());

@@ -299,6 +299,7 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader-title span { font-size: 12px; color: var(--read-muted); }
 .reading-body { position: relative; min-width: 0; min-height: 0; }
 .reader-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; }
+.reader.theme-custom .reader-scroll { background-image: linear-gradient(#f2ead7b8,#f2ead7b8),var(--reading-background); background-size: cover; background-position: center; }
 .reader-article { width: min(calc(100% - 48px),var(--reading-width)); margin-inline: auto; padding: clamp(29px,6vh,61px) 0 24vh; font: var(--reading-size)/var(--reading-line) var(--reading-font); }
 .reader-article h1 { font-family: var(--reading-font); font-size: 1.62em; line-height: 1.38; margin-bottom: 1.18em; letter-spacing: 0; }
 .reader-article p { text-indent: var(--reading-indent); margin-bottom: var(--reading-gap); overflow-wrap: anywhere; line-break: strict; font-feature-settings: normal; }
@@ -322,13 +323,17 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .field-value { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .field-value output { font-weight: 400; color: var(--muted); }
 .field-group input[type=range] { width: 100%; margin: 0; }
-.swatches { display: grid; grid-template-columns: repeat(4,1fr); gap: 4px; }
+.swatches { display: grid; grid-template-columns: repeat(5,1fr); gap: 4px; }
 .swatch { border: 1px solid #adb0ad; border-radius: 6px; padding: 6px 1px; font-size: 11px; white-space: nowrap; }
 .swatch[aria-pressed=true] { outline: 2px solid #5b76bf; outline-offset: 1px; }
 .swatch-paper { background: #f2ead7; color: #352d25; }
 .swatch-white { background: #fff; color: #222d38; }
 .swatch-green { background: #e4eee1; color: #253c32; }
 .swatch-night { background: #202632; color: #e1e5eb; }
+.swatch-custom { background: #eee7dc; color: #352d25; }
+.background-actions { display: flex; gap: 6px; }
+.background-preview { width: 100%; height: 64px; object-fit: cover; border-radius: 6px; }
+.background-hint { color: var(--read-muted,var(--muted)); font-weight: 400; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .scope { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--read-border); }
 .reader-toc-tools { display:grid; gap:8px; }

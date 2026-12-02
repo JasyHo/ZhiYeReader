@@ -58,10 +58,48 @@ const fields: RangeField[] = [
   {key:'scrollSpeed',label:'自动滚动速度',min:12,max:120,step:1,suffix:' px/s'}
 ];
 export function StyleControls({value, change, reset}: {value:Style;change:(style:Style)=>void;reset:()=>void}) {
+  const picker=useRef<HTMLInputElement>(null);
+  const current=useRef(value);
+  current.current=value;
+  const upload=useRef(0);
+  const [loading,setLoading]=useState(false);
+  const [problem,setProblem]=useState('');
+  useEffect(()=>()=>{++upload.current;},[]);
+  async function background(file?:File) {
+    if(!file)return;
+    const ticket=++upload.current;
+    setProblem('');
+    if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)) {setProblem('请选择 PNG、JPG、WebP 或 GIF 图片。');return;}
+    if(file.size>5*1024*1024) {setProblem('背景图片不能超过 5 MB。');return;}
+    setLoading(true);
+    try {
+      const src=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result));
+        reader.onerror=()=>reject(new Error('图片读取失败，请重新选择。'));
+        reader.readAsDataURL(file);
+      });
+      const image=new Image();
+      image.src=src;
+      await image.decode();
+      if(ticket===upload.current)change({...current.current,theme:'custom',backgroundImage:src});
+    } catch {if(ticket===upload.current)setProblem('无法读取这张图片，请选择有效的图片文件。');}
+    finally {if(ticket===upload.current)setLoading(false);}
+  }
   return <div className="style-controls">
     <div className="field-group"><span className="field-title">阅读背景</span><div className="swatches">
       {themes.map(([theme,label])=><button key={theme} type="button" className={'swatch swatch-'+theme} aria-pressed={value.theme===theme} onClick={()=>change({...value,theme})}>{label}</button>)}
-    </div></div>
+      <button type="button" className="swatch swatch-custom" aria-pressed={value.theme==='custom'} onClick={()=>value.backgroundImage?change({...value,theme:'custom'}):picker.current?.click()}>自定义</button>
+    </div>
+      <input ref={picker} type="file" hidden aria-label="背景图片文件" accept="image/png,image/jpeg,image/webp,image/gif" onChange={event=>{void background(event.target.files?.[0]);event.target.value='';}}/>
+      <div className="background-actions">
+        <button type="button" className="secondary" disabled={loading} onClick={()=>picker.current?.click()}>{loading?'正在读取…':value.backgroundImage?'更换图片':'上传图片'}</button>
+        {value.backgroundImage&&<button type="button" className="plain" onClick={()=>change({...value,backgroundImage:'',theme:value.theme==='custom'?'paper':value.theme})}>移除图片</button>}
+      </div>
+      {value.backgroundImage&&<img className="background-preview" src={value.backgroundImage} alt="自定义阅读背景预览"/>}
+      <small className="background-hint">支持 PNG、JPG、WebP、GIF，最大 5 MB。</small>
+      {problem&&<small role="alert">{problem}</small>}
+    </div>
     <label className="field-group">字体<select value={value.font} onChange={event=>change({...value,font:event.target.value as Style['font']})}>
       <option value="song">宋体</option><option value="hei">黑体</option><option value="kai">楷体</option><option value="system">系统字体</option>
     </select></label>

@@ -177,8 +177,21 @@ async function run() {
   assert.equal(values.bg,'rgb(32, 38, 50)');
   assert.ok(Math.abs((await selectedParagraph())-before)<=1,'typography must keep the visible paragraph');
   await page.screenshot({path:join(outputs,'reader-settings.png')});
+  const backgroundInput=panel.getByLabel('背景图片文件');
+  await backgroundInput.setInputFiles({name:'损坏.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
+  await visible(panel.getByRole('alert'));
+  assert.match(await page.locator('.reader').getAttribute('class'),/theme-night/u);
+  await backgroundInput.setInputFiles({name:'背景.png',mimeType:'image/png',buffer:coverPng});
+  await waitFor(()=>page.locator('.reader').evaluate(el=>el.classList.contains('theme-custom')),'custom background uploaded');
+  assert.match(await page.locator('.reader-scroll').evaluate(el=>getComputedStyle(el).backgroundImage),/data:image\/png;base64/u);
+  assert.ok(Math.abs((await selectedParagraph())-before)<=1,'background upload keeps paragraph');
+  await button('移除图片',panel).click();
+  await waitFor(()=>page.locator('.reader').evaluate(el=>el.classList.contains('theme-paper')),'remove custom background');
+  await backgroundInput.setInputFiles({name:'背景.png',mimeType:'image/png',buffer:coverPng});
+  await waitFor(()=>page.locator('.reader').evaluate(el=>el.classList.contains('theme-custom')),'background uploaded again');
   await panel.getByRole('checkbox',{name:'仅对这本书生效'}).check();
   await button('浅绿',panel).click();
+  await button('自定义',panel).click();
   await panel.getByRole('combobox',{name:'阅读模式'}).selectOption('page');
   await button('关闭侧栏').click();
   await page.locator('.reader-scroll').focus();
@@ -331,7 +344,8 @@ async function run() {
   await button('继续阅读',page.locator('.book-page')).click();
   await visible(page.locator('.reader-article h1').getByText('第一章 江边'));
   assert.ok(Math.abs((await selectedParagraph())-chapterPosition)<=1,'resume after process restart');
-  assert.match((await page.locator('.reader').getAttribute('class')),/theme-green/u);
+  assert.match((await page.locator('.reader').getAttribute('class')),/theme-custom/u);
+  assert.match(await page.locator('.reader-scroll').evaluate(el=>getComputedStyle(el).backgroundImage),/data:image\/png;base64/u);
   log('关闭程序并停止书源，重启后离线读网页书并恢复 TXT 段落、主题');
   const artwork=await page.evaluate(async()=>{
     const books=await window.readerApi.books();
