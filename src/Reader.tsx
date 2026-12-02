@@ -1,8 +1,9 @@
-import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties } from 'react';
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
+import {findOccurrences} from '../shared/find-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
 import { api, defaultStyle, errorText, type Anchor, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder } from './types';
 
@@ -23,6 +24,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const [own,setOwn]=useState(false);
   const [panel,setPanel]=useState<'style'|'toc'|'find'|'marks'|null>(null);
   const [query,setQuery]=useState('');
+  const [highlightTerm,setHighlightTerm]=useState('');
+  const [highlightIndex,setHighlightIndex]=useState(0);
+  const findLease=useRef(0);
+  const highlightTarget=useRef<{chapterId:string;paragraph:number;offset:number}|null>(null);
   const [tocQuery,setTocQuery]=useState('');
   const [tocWidth,setTocWidth]=useState(()=>{
     const width=Number(localStorage.getItem('reader-toc-width'));
@@ -52,6 +57,16 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const [layoutChange,setLayoutChange]=useState(0);
   const original=chapter?.paragraphs;
   const shown=useMemo(()=>original?.map(line=>displayChinese(line,style.script)),[original,style.script]);
+  const paragraphHits=useMemo(()=>{let id=0;return shown?.map(line=>findOccurrences(line,highlightTerm).map(hit=>({...hit,id:id++})))??[];},[shown,highlightTerm]);
+  const occurrences=useMemo(()=>paragraphHits.flatMap((hits,paragraph)=>hits.map(hit=>({...hit,paragraph}))),[paragraphHits]);
+  useLayoutEffect(()=>{
+    const target=highlightTarget.current;
+    if(target&&target.chapterId===chapter?.id) {
+      const offset=mapOffset(target.offset,original?.[target.paragraph],shown?.[target.paragraph]);
+      const index=occurrences.findIndex(hit=>hit.paragraph===target.paragraph&&hit.start===offset);
+      setHighlightIndex(Math.max(0,index));highlightTarget.current=null;
+    } else if(highlightIndex>=occurrences.length)setHighlightIndex(0);
+  },[chapter?.id,occurrences,highlightIndex,original,shown]);
   const text=useRef<{original?:string[]|null;shown?:string[]}>({});
   useEffect(()=>localStorage.setItem('reader-toc-width',String(tocWidth)),[tocWidth]);
   useLayoutEffect(()=>{
@@ -337,9 +352,30 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   };
 
   const search=async()=>{
-    try {setMatches(await api.search(bookId,query));}
+    const ticket=++findLease.current;
+    setHighlightTerm(query.trim());setHighlightIndex(0);
+    try {const found=await api.search(bookId,query);if(ticket===findLease.current)setMatches(found);}
     catch(error) {report(errorText(error));}
   };
+
+  function nextHit(direction:number) {
+    if(!occurrences.length||!scroller.current)return;
+    const index=(highlightIndex+direction+occurrences.length)%occurrences.length;
+    setHighlightIndex(index);
+    const mark=scroller.current.querySelector<HTMLElement>('[data-search-hit="'+index+'"]');
+    if(mark)scroller.current.scrollTop+=mark.getBoundingClientRect().top-scroller.current.getBoundingClientRect().top-40;
+  }
+  function highlightLine(line:string,paragraph:number) {
+    const hits=paragraphHits[paragraph];
+    if(!hits?.length)return line;
+    const nodes:ReactNode[]=[];let cursor=0;
+    for(const hit of hits) {
+      nodes.push(line.slice(cursor,hit.start));
+      nodes.push(<mark key={hit.id} data-search-hit={hit.id} className={'reader-highlight'+(hit.id===highlightIndex?' current-hit':'')}>{line.slice(hit.start,hit.end)}</mark>);
+      cursor=hit.end;
+    }
+    nodes.push(line.slice(cursor));return nodes;
+  }
 
   const addMark=async()=>{
     if (!chapter || !markAnchor) return;
@@ -405,7 +441,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
             {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
             {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{chapter.updated_at.replace('T',' ').replace(/Z$/u,' UTC')}</span>}
           </div>
-          {shown.map((line,i)=><p key={i} data-paragraph={i}>{line}</p>)}
+          {shown.map((line,i)=><p key={i} data-paragraph={i}>{highlightLine(line,i)}</p>)}
           <div className="chapter-end">
             <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
             <button className="secondary" aria-pressed={Boolean(rows[index]?.read_at)}
@@ -446,8 +482,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
         </>}
         {panel==='find'&&<>
           <form className="inline" onSubmit={event=>{event.preventDefault();void search();}}><input type="search" placeholder="输入关键词" aria-label="书内关键词" value={query} onChange={event=>setQuery(event.target.value)}/><button className="icon" aria-label="执行搜索"><Search size={17}/></button></form>
+          {highlightTerm&&<div className="reader-find-nav"><span aria-live="polite">本章 {occurrences.length?highlightIndex+1:0} / {occurrences.length} 处</span>
+            <button className="secondary" disabled={!occurrences.length} onClick={()=>nextHit(-1)}>上一处</button><button className="secondary" disabled={!occurrences.length} onClick={()=>nextHit(1)}>下一处</button>
+            <button className="plain" onClick={()=>setHighlightTerm('')}>清除高亮</button></div>}
           {matches?.length===0&&<p className="muted">在已保存的正文中没有找到结果。</p>}
-          <div className="results">{matches?.map((item,i)=><button key={i} onClick={()=>{setPanel(null);void open(item.chapterId,{paragraph:item.paragraph,offset:item.offset,percent:1});}}><b>{displayChinese(item.title,style.script)}</b><small>{displayChinese(item.text,style.script)}</small></button>)}</div></>}
+          <div className="results">{matches?.map((item,i)=><button key={i} onClick={()=>{highlightTarget.current=item;void open(item.chapterId,{paragraph:item.paragraph,offset:item.offset,percent:1});}}><b>{displayChinese(item.title,style.script)}</b><small>{displayChinese(item.text,style.script)}</small></button>)}</div></>}
         {panel==='marks'&&<>
           <button className="secondary" disabled={!chapter?.paragraphs} onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
           {!marks.length&&<Empty title="还没有书签" description="把当前段落保存下来，下次就能跳回这里。"/>}

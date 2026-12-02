@@ -1,13 +1,15 @@
 import type { Anchor } from './types';
 
 function textRange(element: HTMLElement, offset: number) {
-  const node = element.firstChild;
-  if (!(node instanceof Text) || !node.length) return null;
-  const start = Math.min(Math.max(offset,0),node.length-1);
-  const range = document.createRange();
-  range.setStart(node,start);
-  range.setEnd(node,start+1);
-  return range;
+  let remaining=Math.min(Math.max(offset,0),(element.textContent?.length??0)-1);
+  const walker=document.createTreeWalker(element,NodeFilter.SHOW_TEXT);
+  for(let node=walker.nextNode();node;node=walker.nextNode()) {
+    const text=node as Text;
+    if(remaining>=text.length){remaining-=text.length;continue;}
+    if(remaining<0)return null;
+    const range=document.createRange();range.setStart(text,remaining);range.setEnd(text,remaining+1);return range;
+  }
+  return null;
 }
 
 export function readAnchor(scroller: HTMLElement): Anchor {

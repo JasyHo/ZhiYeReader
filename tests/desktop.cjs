@@ -233,8 +233,12 @@ async function run() {
   await page.getByRole('searchbox',{name:'书内关键词'}).fill('钥匙');
   await button('执行搜索').click();
   await visible(page.locator('.results button').first());
+  assert.equal(await page.locator('.reader-highlight').count(),150);
+  await button('下一处').click();await waitFor(async()=>Math.abs(await selectedParagraph()-1)<=1,'next highlighted occurrence');
+  await button('上一处').click();await waitFor(async()=>await selectedParagraph()===0,'previous highlighted occurrence');
   await page.locator('.results button').nth(5).click();
   await waitFor(async()=>Math.abs((await selectedParagraph())-5)<=1,'search jump');
+  await page.screenshot({path:join(outputs,'reader160-search-highlight.png')});
   await button('目录',page.getByRole('navigation',{name:'阅读工具'})).click();
   const order=page.getByRole('combobox',{name:'目录顺序'});
   assert.equal(await order.inputValue(),'desc');

@@ -320,6 +320,10 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .chapter-metadata span { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; min-width: 0; }
 .chapter-metadata svg { flex-shrink: 0; }
 .reader-article p { text-indent: var(--reading-indent); margin-bottom: var(--reading-gap); overflow-wrap: anywhere; line-break: strict; font-feature-settings: normal; }
+.reader-highlight { color:inherit; background:#edcc5780; border-radius:2px; }
+.reader-highlight.current-hit { outline:2px solid var(--read-muted); outline-offset:1px; }
+.reader-find-nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
+.reader-find-nav > span { width:100%; color:var(--read-muted); }
 .chapter-end { display: flex; gap: 8px; margin: 25px 0 0; padding: 15px 0 0; border-top: 1px solid var(--read-border); }
 .reader-message { padding: 40px 20px; text-align: center; color: var(--read-muted); }
 .reader-message button { margin-top: 10px; }
