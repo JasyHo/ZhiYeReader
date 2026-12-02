@@ -2,7 +2,22 @@
 
 Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/JasyHo/ZhiYeReader/releases) 下载带版本号的 Windows ZIP，解压后打开 `ZhiYeReader-win32-x64\ZhiYeReader.exe`。需要把程序带到另一台电脑时，复制整个文件夹。
 
-当前源码版本为 1.4.1，正式程序及校验文件由发布工作流生成，下载入口见 Releases。1.0.0、1.1.0、1.2.0 的原发布程序也已归档；旧版的 `archive/*` 标签是二进制归档入口，没有完整旧版前端源码。
+## 下载版本
+
+| 版本 | 适合谁 |
+| --- | --- |
+| [1.4.1 稳定版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1) | 日常阅读，使用已正式发布的版本。 |
+| [1.5.0-search-trial-86abfd1 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1) | 体验多书源逐步返回结果、停止搜索和单独重试失败书源。程序内版本号为 1.5.0。 |
+
+### 搜书试用版有什么变化
+
+- 搜书时，每个书源完成后立即显示结果，可以先点开快源的目录和样章。停止搜索会保留已有结果，换词后只显示新查询的结果。
+- 阅读目录可调宽度、定位当前章并显示章节字数和下载状态。网络小说默认预加载后续两章，可以调整为一至三章或关闭。
+- 阅读背景可以使用本地图片。退出时会先保存阅读位置与设置，方便下次续读。
+
+试用前请在设置中导出书库备份。下载试用版附件 `ZhiYeReader-1.5.0-search-trial-86abfd1-win32-x64.zip`，核对同名 SHA-256 校验文件后解压到新目录。具体功能、已知兼容范围和实测结果见[试用版更新记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/CHANGELOG.md)和[验收记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/TESTING.md)。
+
+1.0.0、1.1.0 和 1.2.0 提供原 Windows 程序归档。需要运行旧版时，请下载 Release 附件里带版本号的程序 ZIP。
 
 [推送、更新和回滚规范](docs/RELEASE_WORKFLOW.md) · [版本清单](docs/releases/index.json) · [更新记录](CHANGELOG.md) · [GitHub 配置与验收](docs/GITHUB_SETUP.md)
 
