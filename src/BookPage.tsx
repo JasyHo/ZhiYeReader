@@ -74,7 +74,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
           <p className={'synopsis'+(synopsis?'':' muted')}>{synopsis||'暂无简介，可在「编辑书籍」补充。'}</p>
         </div>
         <p className="muted">{book.total} 章 · {book.saved} 章已离线 · {formatSize(book.bytes)}</p>
-        {book.current_ordinal!==null&&<p className="chapter-read-count">续读位置 第 {book.current_ordinal+1} / {book.total} 章 · 本章 {book.percent??0}%</p>}
+        {book.current_ordinal!==null&&<p className="chapter-read-count">继续读 {book.current_title} · 目录第 {book.current_ordinal+1} / {book.total} 项 · 本章 {Math.round(book.percent??0)}%</p>}
         <p className="muted">已读 {book.read_count} / {book.total} 章</p>
         <div className="actions">
           <button className="primary" onClick={()=>read()}><BookOpen size={18}/>{book.chapter_id?'继续阅读':'开始阅读'}</button>

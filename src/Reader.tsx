@@ -362,7 +362,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     </div>
     <footer className="reader-bottom">
       <button className="reader-action" disabled={index<1||busy} onClick={()=>go(-1)}><ChevronLeft size={18}/>上一章</button>
-      <div className="reading-progress"><small>{index>=0?index+1:0} / {rows.length} 章</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
+      <div className="reading-progress"><small>目录 {index>=0?index+1:0} / {rows.length}</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
       <button className="reader-action" disabled={index<0||index+1>=rows.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
     {markAnchor&&<Dialog title="添加书签" close={()=>setMarkAnchor(null)}>

@@ -337,6 +337,7 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader-toc button,.results button { border-radius: 6px; background: transparent; text-align: left; padding: 7px 4px; line-height: 1.45; font-size: 13px; }
 .reader-toc button { display: flex; justify-content: space-between; gap: 3px; }
 .reader-toc button small,.results button small { color: var(--read-muted); }
+.reader-toc button small { white-space:nowrap; }
 .results button small { display: block; margin-top: 4px; }
 .reader-toc button:hover,.reader-toc .selected,.results button:hover { background: var(--read-control); }
 .mark { display: flex; align-items: center; gap: 4px; }
