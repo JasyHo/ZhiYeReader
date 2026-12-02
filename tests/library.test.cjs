@@ -83,6 +83,44 @@ test('自定义背景：样式隔离、重开与备份恢复，旧设置和无�
   assert.equal(validStyle({theme:'green'}).backgroundImage,'');
 });
 
+test('章节信息：按正文统计、旧书库补算、目录刷新、清缓存及新旧备份恢复',t=>{
+  const {database,path}=testDatabase(t);
+  const manifest={key:'web:metadata',source:'web',title:'章节验收',author:'作者',categories:'',description:'',url:'https://example.com/book',
+    chapters:[{key:'1',url:'https://example.com/1',title:'第一章',paragraphs:[' 甲乙。','丙 𠀀\t！']},
+      {key:'2',url:'https://example.com/2',title:'第二章',word_count:2133,updated_at:'2026-10-10 09:00'},
+      {key:'3',url:'https://example.com/3',title:'第三章'}]};
+  const {id}=database.add(manifest);
+  const chapters=database.detail(id).chapters;
+  assert.deepEqual(chapters.map(row=>row.word_count),[6,2133,null]);
+  assert.equal(database.chapter(chapters[0].id).updated_at,'');
+  const old=database.backup();
+  for(const row of old.tables.chapters) {delete row.word_count;delete row.updated_at;}
+  database.db.exec('ALTER TABLE chapters DROP COLUMN word_count; ALTER TABLE chapters DROP COLUMN updated_at');
+  const upgraded=new Library(path);
+  try {
+    assert.deepEqual(upgraded.detail(id).chapters.map(row=>row.word_count),[6,null,null]);
+    upgraded.refresh(id,manifest);
+    assert.equal(upgraded.detail(id).chapters[1].word_count,2133);
+    const revision=structuredClone(manifest);
+    revision.chapters[1].word_count=2200;
+    upgraded.refresh(id,revision);
+    assert.equal(upgraded.detail(id).chapters[1].word_count,2200);
+    upgraded.setBody(chapters[1].id,['下载的正文。'],{updated_at:'2026-11-01 10:30'});
+    upgraded.refresh(id,{...manifest,chapters:manifest.chapters.map(row=>({...row,updated_at:''}))});
+    assert.equal(upgraded.detail(id).chapters[1].word_count,6);
+    assert.equal(upgraded.chapter(chapters[1].id).updated_at,'2026-11-01 10:30');
+    const backup=upgraded.backup();
+    upgraded.restore(backup);
+    assert.equal(upgraded.chapter(chapters[1].id).updated_at,'2026-11-01 10:30');
+    assert.equal(upgraded.clearDownloads(id),2);
+    assert.equal(upgraded.detail(id).chapters[1].word_count,6);
+    assert.equal(upgraded.detail(id).chapters[1].state,'available');
+    upgraded.restore(old);
+    assert.deepEqual(upgraded.detail(id).chapters.map(row=>row.word_count),[6,null,null]);
+    assert.ok(upgraded.detail(id).chapters.every(row=>row.updated_at===''));
+  } finally {upgraded.close();}
+});
+
 test('检索、书签和备份：短中文关键词、笔记和恢复失败回滚',t=>{
   const {database}=testDatabase(t);
   const {id}=database.add(sampleBook());
@@ -224,6 +262,7 @@ test('网络目录：分页逐章合并、正文去广告、按顺序保存并�
   assert.equal(chapters.length,3);
   const result=await fetchChapter(chapters[0].url,fetchHtml);
   assert.equal(result.paragraphs.length,50);
+  assert.equal(result.updated_at,'2026-10-10 09:00');
   assert.match(result.paragraphs[25],/第2页/u);
   assert.doesNotMatch(result.paragraphs.join(''),/alert|悬浮广告|下一章/u);
   const queue=new Downloads(database,fetchHtml,0);
@@ -233,6 +272,8 @@ test('网络目录：分页逐章合并、正文去广告、按顺序保存并�
   await fixture.stop();
   const fromCache=await queue.open(chapters[0].id);
   assert.deepEqual(fromCache.paragraphs,result.paragraphs);
+  assert.equal(fromCache.updated_at,'2026-10-10 09:00');
+  assert.ok(fromCache.word_count>1000);
   await assert.rejects(queue.open(chapters[1].id),/连接书源失败/u);
 });
 

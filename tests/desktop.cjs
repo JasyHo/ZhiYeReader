@@ -148,6 +148,10 @@ async function run() {
 
   await button('开始阅读').click();
   await visible(page.locator('.reader-article h1').getByText('第一章 江边'));
+  await visible(page.locator('.chapter-metadata').getByText('测试作者',{exact:true}));
+  await visible(page.locator('.chapter-metadata').getByText('测试长篇',{exact:true}));
+  assert.match(await page.locator('.chapter-metadata [title="正文字数（不含空白）"]').innerText(),/^\d+字$/u);
+  assert.equal(await page.locator('.chapter-metadata [title="章节更新时间"]').count(),0);
   await page.locator('.reader-scroll').evaluate(el=>{el.scrollTop=el.scrollHeight*0.35;});
   await wait(210);
   const before=await selectedParagraph();
@@ -308,6 +312,8 @@ async function run() {
   await button('开始阅读').click();
   await visible(page.locator('.reader-article h1').getByText('第1章 雾中的来信'));
   assert.equal(await page.locator('[data-paragraph]').count(),50);
+  await visible(page.locator('.chapter-metadata').getByText('2026-10-10 09:00',{exact:true}));
+  await page.screenshot({path:join(outputs,'reader-chapter-metadata.png')});
   await leaveReader();
   await button('设置',page.getByRole('navigation',{name:'主导航'})).click();
   await visible(page.getByRole('heading',{name:'书库与备份'}));

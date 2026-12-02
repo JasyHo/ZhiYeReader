@@ -56,10 +56,10 @@ class Downloads {
       const lib = this.library;
       lib.run("INSERT INTO jobs VALUES(?,'running','') ON CONFLICT(chapter_id) DO UPDATE SET state='running',error=''", item.id);
       try {
-        const { paragraphs } = await this.loadChapter(item);
+        const chapter = await this.loadChapter(item);
         if (this.closed) return;
         lib.transaction(() => {
-          lib.setBody(item.id, paragraphs);
+          lib.setBody(item.id, chapter.paragraphs,chapter);
           lib.run("UPDATE jobs SET state='done',error='' WHERE chapter_id=?", item.id);
         });
       } catch (error) {

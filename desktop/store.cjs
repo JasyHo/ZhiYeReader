@@ -4,13 +4,14 @@ const { normalize } = require('./text.cjs');
 const { isSudu } = require('./sources.cjs');
 const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
+const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
 
 const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32 });
 const themes = ['paper', 'white', 'green', 'night', 'custom'];
 const fonts = ['song', 'hei', 'kai', 'system'];
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
-  chapters: ['id','book_id','origin','ordinal','title','url','body','state','error'],
+  chapters: ['id','book_id','origin','ordinal','title','url','body','state','error','word_count','updated_at'],
   editions: ['book_id','url','label'],
   progress: ['book_id','chapter_id','paragraph','offset','percent','updated'],
   settings: ['key','value'],
@@ -58,6 +59,10 @@ class Library {
       'CREATE INDEX IF NOT EXISTS collection_book_lookup ON collection_books(book_id);' +
       "UPDATE jobs SET state='paused' WHERE state='running';"
     );
+    const columns=new Set(this.all('PRAGMA table_info(chapters)').map(column=>column.name));
+    if(!columns.has('word_count'))this.db.exec('ALTER TABLE chapters ADD COLUMN word_count INTEGER');
+    if(!columns.has('updated_at'))this.db.exec("ALTER TABLE chapters ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    this.backfillChapterCounts();
   }
 
   get(sql, ...args) { return this.db.prepare(sql).get(...args); }
@@ -98,17 +103,24 @@ class Library {
 
   addChapters(book, chapters) {
     const insert = this.db.prepare('INSERT OR IGNORE INTO chapters(id,book_id,origin,ordinal,title,url,body,state) VALUES(?,?,?,?,?,?,?,?)');
-    const reorder = this.db.prepare('UPDATE chapters SET ordinal=?,title=? WHERE book_id=? AND origin=?');
+    const reorder = this.db.prepare("UPDATE chapters SET ordinal=?,title=?,word_count=CASE WHEN body IS NULL OR word_count IS NULL THEN COALESCE(?,word_count) ELSE word_count END,updated_at=CASE WHEN ?<>'' THEN ? ELSE updated_at END WHERE book_id=? AND origin=?");
     const current = new Set(chapters.map(chapter => chapter.key));
     const removed = this.all('SELECT origin,title FROM chapters WHERE book_id=? ORDER BY ordinal',book).filter(chapter=>!current.has(chapter.origin));
     let changed = 0;
     chapters.forEach((chapter, index) => {
       const body = chapter.paragraphs ? JSON.stringify(chapter.paragraphs) : null;
       changed += Number(insert.run(randomUUID(), book, chapter.key, index, chapter.title, chapter.url || '', body, body ? 'ready' : 'available').changes);
-      reorder.run(index, chapter.title, book, chapter.key);
+      const updated=updateTime(chapter.updated_at);
+      reorder.run(index,chapter.title,chapter.paragraphs?countWords(chapter.paragraphs):wordCount(chapter.word_count),updated,updated,book,chapter.key);
     });
-    removed.forEach((chapter,index)=>reorder.run(chapters.length+index,chapter.title,book,chapter.origin));
+    removed.forEach((chapter,index)=>this.run('UPDATE chapters SET ordinal=? WHERE book_id=? AND origin=?',chapters.length+index,book,chapter.origin));
     return changed;
+  }
+
+  backfillChapterCounts() {
+    const rows=this.all('SELECT id,body FROM chapters WHERE body IS NOT NULL AND word_count IS NULL');
+    const update=this.db.prepare('UPDATE chapters SET word_count=? WHERE id=?');
+    for(const row of rows)update.run(countWords(JSON.parse(row.body)),row.id);
   }
 
   books() {
@@ -124,7 +136,7 @@ class Library {
     if (!book) throw new Error('书架里没有这本书。');
     return {
       book,
-      chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
+      chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,c.word_count,c.updated_at,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
       position: this.get('SELECT * FROM progress WHERE book_id=?', id) || null,
       editions: this.all('SELECT url,label FROM editions WHERE book_id=?', id)
     };
@@ -133,11 +145,12 @@ class Library {
   chapter(id) {
     const row = this.get('SELECT * FROM chapters WHERE id=?', id);
     if (!row) throw new Error('这个章节已不存在。');
-    return { id: row.id, title: row.title, paragraphs: row.body ? JSON.parse(row.body) : null, state: row.state };
+    return { id: row.id, title: row.title, paragraphs: row.body ? JSON.parse(row.body) : null, state: row.state, word_count:row.word_count, updated_at:row.updated_at };
   }
 
-  setBody(id, paragraphs) {
-    this.run("UPDATE chapters SET body=?,state='ready',error='' WHERE id=?", JSON.stringify(paragraphs), id);
+  setBody(id, paragraphs, metadata={}) {
+    const updated=updateTime(metadata.updated_at);
+    this.run("UPDATE chapters SET body=?,word_count=?,updated_at=CASE WHEN ?<>'' THEN ? ELSE updated_at END,state='ready',error='' WHERE id=?", JSON.stringify(paragraphs),countWords(paragraphs),updated,updated,id);
   }
 
   refresh(id, catalog) {
@@ -409,11 +422,12 @@ class Library {
           if (name === 'chapters' && row.body !== null &&
               !JSON.parse(row.body).every(line => typeof line === 'string')) throw new Error('备份中的正文格式无效。');
           if (name === 'settings') JSON.parse(row.value);
-          const values = columns.map(column => row[column]);
+          const values = columns.map(column => column==='word_count'?wordCount(row[column]):column==='updated_at'?updateTime(row[column]):row[column]);
           if (name === 'jobs' && ['running','queued'].includes(row.state)) values[1] = 'paused';
           statement.run(...values);
         }
       }
+      this.backfillChapterCounts();
     });
   }
 

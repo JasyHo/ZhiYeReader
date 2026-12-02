@@ -301,7 +301,10 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; }
 .reader.theme-custom .reader-scroll { background-image: linear-gradient(#f2ead7b8,#f2ead7b8),var(--reading-background); background-size: cover; background-position: center; }
 .reader-article { width: min(calc(100% - 48px),var(--reading-width)); margin-inline: auto; padding: clamp(29px,6vh,61px) 0 24vh; font: var(--reading-size)/var(--reading-line) var(--reading-font); }
-.reader-article h1 { font-family: var(--reading-font); font-size: 1.62em; line-height: 1.38; margin-bottom: 1.18em; letter-spacing: 0; }
+.reader-article h1 { font-family: var(--reading-font); font-size: 1.62em; line-height: 1.38; margin-bottom: 0.4em; letter-spacing: 0; }
+.chapter-metadata { display: flex; flex-wrap: wrap; gap: 7px 18px; margin-bottom: 2.5em; color: var(--read-muted); font: 12px/1.6 system-ui,"Microsoft YaHei",sans-serif; }
+.chapter-metadata span { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; min-width: 0; }
+.chapter-metadata svg { flex-shrink: 0; }
 .reader-article p { text-indent: var(--reading-indent); margin-bottom: var(--reading-gap); overflow-wrap: anywhere; line-break: strict; font-feature-settings: normal; }
 .chapter-end { display: flex; gap: 8px; margin: 25px 0 0; padding: 15px 0 0; border-top: 1px solid var(--read-border); }
 .reader-message { padding: 40px 20px; text-align: center; color: var(--read-muted); }

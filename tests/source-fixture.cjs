@@ -56,7 +56,7 @@ function sourceFixture() {
       const items=Array.from({length:state.count-1},(_,index)=>'<li><a href="/css/'+(index+2)+'">第'+(index+2)+'章 纸船</a></li>');
       response.end('<ol class="toc">'+items.join('')+'</ol>');
     } else if(url.pathname==='/css/1') {
-      response.end('<article>'+paragraphs+'</article><a class="page" href="/css/1-extra">下一页</a>');
+      response.end('<meta property="article:modified_time" content="2026-10-10T09:00:00+08:00"><article>'+paragraphs+'</article><a class="page" href="/css/1-extra">下一页</a>');
     } else if(url.pathname==='/css/1-extra') {
       response.end('<article><p>第二页的完整内容。</p></article><a class="page" href="/css/2">下一章</a>');
     } else if(/^\/css\/\d+$/u.test(url.pathname)) {
@@ -67,7 +67,7 @@ function sourceFixture() {
     } else if(/^\/json\/book\//u.test(url.pathname)) {
       json({book:{title:'海边的索引',writer:'JSON 作者',toc:'/json/toc'}});
     } else if(url.pathname==='/json/toc') {
-      json({items:[{title:'第一章 索引',link:'/json/body'}]});
+      json({items:[{title:'第一章 索引',link:'/json/body',words:'2,133字',updated:'2026-10-10 09:00'}]});
     } else if(url.pathname==='/json/body') {
       json({chapter:{content:'<p>使用 JSON 取得的正文。</p><p>第二段文本。</p>'}});
     } else {
@@ -93,7 +93,7 @@ function sourceDefinitions(origin) {
     searchUrl:'search,{"method":"POST","body":{"query":"{{key}}","page":"{{page}}"}}',
     ruleSearch:{bookList:'@json:$.data.books[*]',name:'@json:$.title',author:'writer',bookUrl:'target'},
     ruleBookInfo:{name:'$.book.title',author:'$.book.writer',tocUrl:'$.book.toc'},
-    ruleToc:{chapterList:'$.items[*]',chapterName:'title',chapterUrl:'link'},ruleContent:{content:'$.chapter.content'}
+    ruleToc:{chapterList:'$.items[*]',chapterName:'title',chapterUrl:'link',wordCount:'words',updateTime:'updated'},ruleContent:{content:'$.chapter.content'}
   };
   return {css,json};
 }

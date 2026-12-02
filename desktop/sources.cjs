@@ -3,6 +3,7 @@ const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
 const { extractParagraphs } = require('./content.cjs');
 const { coverAddress,descriptionText,suduDescriptionPlaceholder } = require('./book-metadata.cjs');
+const { wordCount,updateTime,chapterMetadata } = require('./chapter-metadata.cjs');
 
 const MAX_HTML = 5 * 1024 * 1024;
 
@@ -112,7 +113,7 @@ function chapterLinks($, selector, base, accept = () => true) {
     const href = raw && sameOrigin(raw, base);
     if (!href || href === base || !title || !accept(new URL(href)) || seen.has(href)) return [];
     seen.add(href);
-    return [{ key: href, title, url: href }];
+    return [{ key: href, title, url: href,word_count:wordCount($(node).attr('data-word-count')),updated_at:updateTime($(node).attr('data-updated-at')) }];
   });
 }
 
@@ -187,11 +188,13 @@ async function fetchChapter(value, fetchHtml) {
   const first = inputUrl(value);
   let current = first.href;
   let title = '';
+  let metadata={updated_at:''};
   while (current) {
     if (seen.size >= 20 || seen.has(current)) throw new Error('本章分页出现循环或超过 20 页。');
     seen.add(current);
     const { html, url } = await fetchHtml(current);
     const $ = load(html);
+    if(seen.size===1)metadata=chapterMetadata((selector,attribute)=>attribute?$(selector).first().attr(attribute):$(selector).text());
     const heading = $('h1').first().clone();
     heading.find('a').remove();
     if (!title) title = heading.text().replace(/^\s*>\s*/u, '').trim();
@@ -210,7 +213,7 @@ async function fetchChapter(value, fetchHtml) {
   }
   if (paragraphs[0] === title) paragraphs.shift();
   if (!paragraphs.length) throw new Error('本章没有可读正文。');
-  return { title, paragraphs };
+  return { title, paragraphs,...metadata };
 }
 
 module.exports = { createFetcher, getCatalog, fetchChapter, inputUrl, localAddress,isSudu };

@@ -22,7 +22,7 @@ function novelFixture() {
       const n=match[2];
       const part=match[3]?2:1;
       const body=Array.from({length:25},(_,i)=>'<p>线索'+n+'：第'+part+'页，第'+(i+1)+'段的内容已经整理。这是验收时使用的原创正文。</p>').join('');
-      response.end('<h1>第'+n+'章 雾中的来信</h1><div id="content">'+body+'<script>alert(1)</script><div class="ads">悬浮广告</div></div>' +
+      response.end('<h1>第'+n+'章 雾中的来信</h1><div class="chapter-info">更新时间：2026-10-10 09:00</div><div id="content">'+body+'<script>alert(1)</script><div class="ads">悬浮广告</div></div>' +
         (part===1?'<a href="/'+match[1]+'/'+n+'-2">下一页</a>':'<a href="/'+match[1]+'/'+(Number(n)+1)+'">下一章</a>'));
     } else {
       response.statusCode=match?503:404;

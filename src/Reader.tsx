@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, Bookmark, ChevronLeft, ChevronRight, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Clock, Feather, FileText, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
@@ -327,6 +327,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
         {problem&&<div className="reader-message"><p role="alert">{problem}</p><button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button></div>}
         {chapter&&shown&&<article className="reader-article">
           <h1>{displayChinese(chapter.title,style.script)}</h1>
+          <div className="chapter-metadata" aria-label="章节信息">
+            {detail?.book.title&&<span title="作品"><BookOpen size={14} aria-hidden="true"/>{displayChinese(detail.book.title,style.script)}</span>}
+            {detail?.book.author&&<span title="作者"><Feather size={14} aria-hidden="true"/>{displayChinese(detail.book.author,style.script)}</span>}
+            {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
+            {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{chapter.updated_at.replace('T',' ').replace(/Z$/u,' UTC')}</span>}
+          </div>
           {shown.map((line,i)=><p key={i} data-paragraph={i}>{line}</p>)}
           <div className="chapter-end">
             <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>

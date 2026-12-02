@@ -5,6 +5,7 @@ const { inputUrl,getCatalog,fetchChapter,isSudu }=require('./sources.cjs');
 const { pageContext,rows,field,paragraphs,templateValues }=require('./source-rules.cjs');
 const {javascript,bindingExpression,scriptNeeded,scriptRestriction,withScript}=require('./legado-script.cjs');
 const { coverAddress,descriptionText }=require('./book-metadata.cjs');
+const { wordCount,updateTime,chapterMetadata }=require('./chapter-metadata.cjs');
 
 const { inspectWebsite } = require('./website-source.cjs');
 const { decodeSources, sourceList, readSourceLink, SOURCE_BATCH_LIMIT } = require('./source-link.cjs');
@@ -273,7 +274,8 @@ async function catalogWithRules(entry,raw,result,fetchPage,metadataOnly,script) 
       const title=field(item,tocRule.chapterName,'text',script);
       if(script)script.bindings.chapter={title};
       const link=getLinks(item,tocRule.chapterUrl,base,result.url,script)[0];
-      return title&&link?[{key:link,url:link,title}]:[];
+      return title&&link?[{key:link,url:link,title,word_count:wordCount(field(item,tocRule.wordCount||tocRule.chapterWordCount,'text',script)),
+        updated_at:updateTime(field(item,tocRule.updateTime,'text',script))}]:[];
     }),
     next:linkSpecs(root,tocRule.nextTocUrl,base,result.url,script)
   });
@@ -341,6 +343,7 @@ async function chapterWithRules(definition,value,fetchPage,nextChapter,script) {
   const seen=new Set(), output=[];
   let current=value;
   let generic=false;
+  let updated_at='';
   while(current&&current!==nextChapter&&!seen.has(current)) {
     if(seen.size>=20)throw new Error('本章分页超过 20 页。');
     seen.add(current);
@@ -359,13 +362,18 @@ async function chapterWithRules(definition,value,fetchPage,nextChapter,script) {
           if (fallback.join('').length >= 150) { content=fallback; generic=true; }
         }
       }
-      return {paragraphs:content,next:getLinks(root,rule.nextContentUrl,base,base,script)[0]};
+      const metadata=root?.nodeType===9?chapterMetadata((selector,attribute)=>{
+        const nodes=Array.from(root.querySelectorAll(selector));
+        return attribute?nodes[0]?.getAttribute(attribute):nodes.map(node=>node.textContent).join(' ');
+      }):{updated_at:''};
+      return {paragraphs:content,...metadata,next:getLinks(root,rule.nextContentUrl,base,base,script)[0]};
     },script);
     if(!page.paragraphs.length)throw new Error('正文规则没有匹配到内容，或只匹配到章节标题。');
+    if(seen.size===1)updated_at=page.updated_at;
     for(const line of page.paragraphs)if(output.at(-1)!==line)output.push(line);
     current=page.next;
   }
-  return {paragraphs:output,generic};
+  return {paragraphs:output,generic,updated_at};
 }
 
 class SourceRegistry {

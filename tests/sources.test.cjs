@@ -49,6 +49,8 @@ test('CSS 与 XPath 书源全链路，分页、换章边界、更新、停用后
   const first=db.detail(id).chapters[0].id;
   const item=await queue.open(first);
   assert.deepEqual(item.paragraphs,['段落甲，支持离线阅读。','段落乙，原文内容。','第二页的完整内容。']);
+  assert.equal(item.updated_at,'2026-10-10T09:00:00+08:00');
+  assert.equal(item.word_count,29);
   assert.ok(!fixture.requests.some(record=>record.path==='/css/2'));
   fixture.state.count=3;
   assert.equal(db.refresh(id,await registry.catalogForBook(db.detail(id).book)),1);
@@ -69,6 +71,9 @@ test('JSONPath 与 POST 模板，多书源并行搜索保留可用结果',async 
   const report=await registry.test(results[0].id,'海边');
   assert.equal(report.ok,true);
   assert.equal(report.stages[2].detail,'2 段');
+  const catalog=await registry.catalog(results[0].books[0]);
+  assert.equal(catalog.chapters[0].word_count,2133);
+  assert.equal(catalog.chapters[0].updated_at,'2026-10-10 09:00');
 });
 
 test('搜索请求转义关键词，并支持 GBK 与传统页号变量',()=>{
