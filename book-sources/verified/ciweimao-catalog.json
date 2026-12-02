@@ -1,0 +1,26 @@
+[
+  {
+    "bookSourceName": "刺猬猫（公开目录链接）",
+    "bookSourceUrl": "https://www.ciweimao.com/#zhiye-catalog",
+    "bookSourceGroup": "连载验收",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookSourceComment": "使用刺猬猫公开目录页，只列目录中未标记锁定的条目。旧搜索入口返回固定榜单。",
+    "zhiyeGenerated": {
+      "mode": "link",
+      "sampleUrl": "https://www.ciweimao.com/chapter-list/100509717/book_detail"
+    },
+    "ruleBookInfo": {
+      "name": "title@text##最新章节.*$##",
+      "author": "meta[property=\"og:novel:author\"]@content"
+    },
+    "ruleToc": {
+      "chapterList": ".book-chapter-list li:not(:has(.icon-lock)) a[href*=\"/chapter/\"]",
+      "chapterName": "text",
+      "chapterUrl": "href##^https?://www\\.ciweimao\\.com/chapter/(\\d+)$##https://mip.ciweimao.com/chapter/$1"
+    },
+    "ruleContent": {
+      "content": ".read-bd p@textNodes"
+    }
+  }
+]

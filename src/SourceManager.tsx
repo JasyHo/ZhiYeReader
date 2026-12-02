@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Download, FileJson, FlaskConical, Pencil, Plus, Upload} from 'lucide-react';
+import {Download, FileJson, FlaskConical, Link2, Pencil, Plus, Upload} from 'lucide-react';
 import {Dialog, Empty} from './components';
 import {api,errorText,type SourceImport,type SourceItem,type SourceTest} from './types';
 
@@ -14,16 +14,21 @@ const example={
 
 function importLabel(report:SourceImport) {
   return '新增 '+report.added+' 个，更新 '+report.updated+' 个，重复 '+report.skipped+' 个。'
+    +(report.disabled?' '+report.disabled+' 个已导入为停用，可按需开启。':'')
     +(report.limited?' '+report.limited+' 个需要当前版本尚未支持的规则。':'');
 }
 
 export function SourceManager({report}:{report:(text:string)=>void}) {
   const [sources,setSources]=useState<SourceItem[]>([]);
   const [query,setQuery]=useState('');
+  const [page,setPage]=useState(1);
   const [busy,setBusy]=useState(false);
   const [problem,setProblem]=useState('');
   const [editor,setEditor]=useState<{id:string|null;title:string}|null>(null);
   const [text,setText]=useState('');
+  const [linkDialog,setLinkDialog]=useState(false);
+  const [link,setLink]=useState('');
+  const [linkFilter,setLinkFilter]=useState('');
   const [imported,setImported]=useState<SourceImport|null>(null);
   const [testing,setTesting]=useState<SourceItem|null>(null);
   const [keyword,setKeyword]=useState('');
@@ -32,13 +37,21 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
   useEffect(()=>{void reload();},[]);
 
   function accept(data:SourceImport) {
-    setSources(data.items);setImported(data);
+    setSources(data.items);setImported(data);setPage(1);
     if(!data.errors.length)setEditor(null);
   }
   async function importFile() {
     setBusy(true);setProblem('');setImported(null);
     try {const result=await api.importSources();if(result)accept(result);}
     catch(error){setProblem(errorText(error));}
+    finally {setBusy(false);}
+  }
+  async function importLink() {
+    setBusy(true);setProblem('');setImported(null);
+    try {
+      accept(await api.importSourceLink(link,linkFilter));
+      setLinkDialog(false);
+    } catch(error){setProblem(errorText(error));}
     finally {setBusy(false);}
   }
   async function save() {
@@ -81,23 +94,29 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
   }
   const term=query.trim().toLowerCase();
   const list=sources.filter(item=>[item.name,item.group,item.url].some(value=>String(value).toLowerCase().includes(term)));
+  const pageSize=40;
+  const pages=Math.max(1,Math.ceil(list.length/pageSize));
+  const current=Math.min(page,pages);
+  const shown=list.slice((current-1)*pageSize,current*pageSize);
   return <section className="content sources-page">
     <div className="page-heading"><h1>书源管理</h1><p>启用的书源会加入在线搜索。支持常见「阅读 3.0」JSON 规则。</p></div>
     <div className="section-head"><div className="actions">
       <button className="primary" disabled={busy} onClick={()=>add(false)}><Plus size={16}/>添加书源</button>
       <button className="secondary" disabled={busy} onClick={()=>void importFile()}><Upload size={16}/>导入 JSON</button>
       <button className="secondary" disabled={busy} onClick={()=>add(true)}><FileJson size={16}/>粘贴 JSON</button>
+      <button className="secondary" disabled={busy} onClick={()=>{setLink('');setLinkFilter('');setProblem('');setImported(null);setLinkDialog(true);}}><Link2 size={16}/>链接导入</button>
       <button className="secondary" disabled={busy||!sources.length} onClick={()=>void saveFile()}><Download size={16}/>导出全部</button>
-    </div><input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>setQuery(event.target.value)}/></div>
-    {problem&&!editor&&!testing&&<p className="error" role="alert">{problem}</p>}
+    </div><input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);}}/></div>
+    {problem&&!editor&&!testing&&!linkDialog&&<p className="error" role="alert">{problem}</p>}
     {imported&&!editor&&<div className="source-import-status" role="status"><p>{importLabel(imported)}</p>
       {!!imported.errors.length&&<ul>{imported.errors.map(err=><li key={err}>{err}</li>)}</ul>}</div>}
     {!list.length&&<Empty title="没有匹配的书源" description="换个关键词，或选择添加书源。"/>}
     <div className="source-list">
-      {list.map(item=><article className="source-row" key={item.id}>
+      {shown.map(item=><article className="source-row" key={item.id}>
         <div><h2>{item.name}</h2><p className="muted break">{item.url}{item.group?' · '+item.group:''}</p>
+          {!item.searchable&&<p className="muted">支持目录链接和正文解析</p>}
           {item.warning&&<p className="source-warning">{item.warning}</p>}
-          {item.checked&&<p className="muted">{item.checked.ok?'搜索、目录、正文已通过':'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
+          {item.checked&&<p className="muted">{item.checked.ok?(item.searchable?'搜索、目录、正文已通过':'目录、正文已通过'):'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
         </div>
         <div className="actions">
           <label className="check"><input type="checkbox" aria-label={'启用 '+item.name} checked={item.enabled} disabled={busy||Boolean(item.warning)}
@@ -108,6 +127,20 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
         </div>
       </article>)}
     </div>
+    {pages>1&&<div className="source-search-meta"><p>共 {list.length} 个书源</p><div className="actions">
+      <button className="secondary" disabled={current<=1} onClick={()=>setPage(current-1)}>上一页</button>
+      <span>第 {current} / {pages} 页</span>
+      <button className="secondary" disabled={current>=pages} onClick={()=>setPage(current+1)}>下一页</button>
+    </div></div>}
+    {linkDialog&&<Dialog title="链接导入书源" close={()=>{if(!busy)setLinkDialog(false);}}>
+      <form className="stack" onSubmit={event=>{event.preventDefault();void importLink();}}>
+        <label className="stack">书源链接<input value={link} required autoFocus spellCheck={false} placeholder="JSON 直链或「阅读」一键导入链接" onChange={event=>setLink(event.target.value)}/></label>
+        <label className="stack">只导入匹配的书源（选填）<input type="search" value={linkFilter} placeholder="按名称、网址或分组筛选" onChange={event=>setLinkFilter(event.target.value)}/></label>
+        <p className="muted">匹配超过 50 条时，新导入的书源默认停用，可按需开启。链接导入会跳过已有同网址的书源。</p>
+        {problem&&<p className="error" role="alert">{problem}</p>}
+        <div className="dialog-actions"><button className="primary" disabled={busy||!link.trim()}>{busy?'正在下载书源…':'导入链接'}</button></div>
+      </form>
+    </Dialog>}
     {editor&&<Dialog title={editor.title} close={()=>{if(!busy)setEditor(null);}}>
       <label className="stack">书源 JSON<textarea className="source-json" rows={14} spellCheck={false} value={text} onChange={event=>setText(event.target.value)}/></label>
       {problem&&<p className="error" role="alert">{problem}</p>}
@@ -116,8 +149,9 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
     </Dialog>}
     {testing&&<Dialog title={'测试 '+testing.name} close={()=>{if(!busy)setTesting(null);}}>
       <form className="stack" onSubmit={event=>{event.preventDefault();void runTest();}}>
-        <label className="stack">测试书名或作者<input type="search" value={keyword} onChange={event=>setKeyword(event.target.value)}/></label>
-        <div className="dialog-actions"><button className="primary" disabled={busy||!keyword.trim()}>{busy?'正在测试…':'开始测试'}</button></div>
+        {testing.searchable?<label className="stack">测试书名或作者<input type="search" value={keyword} onChange={event=>setKeyword(event.target.value)}/></label>:
+          <p className="muted">使用生成书源时的作品链接，测试目录和首章正文。</p>}
+        <div className="dialog-actions"><button className="primary" disabled={busy||(testing.searchable&&!keyword.trim())}>{busy?'正在测试…':'开始测试'}</button></div>
       </form>
       {problem&&<p className="error" role="alert">{problem}</p>}
       {test&&<div className="source-test-status" role="status"><h3>{test.ok?'完整测试通过':'测试未通过'}</h3>

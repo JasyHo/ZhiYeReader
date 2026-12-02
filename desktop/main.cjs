@@ -11,6 +11,8 @@ const { createFetcher, inputUrl } = require('./sources.cjs');
 const { Downloads } = require('./downloads.cjs');
 const { discover } = require('./discover.cjs');
 const { SourceRegistry, DEFAULT_ID } = require('./book-sources.cjs');
+const { MAX_SOURCE_JSON } = require('./source-link.cjs');
+const { searchWeb } = require('./web-search.cjs');
 
 let window;
 let library;
@@ -35,20 +37,21 @@ const fetchHtml = createFetcher({
 
 function safeName(value) { return String(value).replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '_').slice(0,110) || '图书'; }
 
-async function preview(manifest) {
+async function preview(manifest, sample, definition) {
   const token = randomUUID();
   pending.set(token, manifest);
   if (pending.size > 10) pending.delete(pending.keys().next().value);
   const first = manifest.chapters[0];
-  let paragraphs = first.paragraphs || [];
+  let paragraphs = sample || first.paragraphs || [];
   let warning = '';
-  if (first.url) {
+  if (first.url && !sample) {
     try { paragraphs = (await sourceRegistry.chapter({sourceId:manifest.sourceId,url:first.url,nextUrl:manifest.chapters[1]?.url})).paragraphs; }
     catch (error) { warning = '首章预览失败：' + error.message; }
   }
   return {
     token, title: manifest.title, author: manifest.author, source: manifest.source, url: manifest.url,
     description: manifest.description, warning,
+    generatedSource: definition ? { name: definition.bookSourceName, searchable: Boolean(definition.searchUrl) } : null,
     chapters: manifest.chapters.map(({ title }) => title), sample: paragraphs.slice(0,4)
   };
 }
@@ -113,8 +116,18 @@ function handlers() {
     importSources: async () => {
       const file=await pickFiles([{name:'阅读 JSON 书源',extensions:['json','txt']}]);
       if(!file)return null;
-      if((await stat(file)).size>4*1024*1024)throw new Error('书源 JSON 超过 4 MB。');
+      if((await stat(file)).size>MAX_SOURCE_JSON)throw new Error('书源 JSON 超过 32 MB。');
       return sourceRegistry.import(await readFile(file,'utf8'));
+    },
+    importSourceLink: (url, filter) => sourceRegistry.importLink(url, filter),
+    searchWeb: keyword => searchWeb(keyword, fetchHtml,
+      testing && process.env.ZHIYE_TEST_WEB_SEARCH ? [process.env.ZHIYE_TEST_WEB_SEARCH] : undefined),
+    savePreviewSource: token => {
+      const manifest = pending.get(token);
+      if (!manifest?.sourceDefinition) throw new Error('没有可保存的书源，请重新解析网页。');
+      const entry = sourceRegistry.saveGenerated(manifest.sourceDefinition);
+      manifest.sourceId = entry.id;
+      return entry;
     },
     exportSources: async id => {
       const entries=id?[sourceRegistry.definition(id)]:sourceRegistry.entries().map(item=>sourceRegistry.definition(item.id));
@@ -151,7 +164,10 @@ function handlers() {
     releaseBatch: token => {pickedBatches.delete(token);},
     importFile: (filename,bytes) => library.add(localBook(filename,bytes)),
     previewFile: (filename, bytes) => preview(localBook(filename,bytes)),
-    previewWeb: async url => preview(await sourceRegistry.catalogForUrl(url)),
+    previewWeb: async url => {
+      const { manifest, sample, definition } = await sourceRegistry.inspect(url);
+      return preview(manifest, sample, definition);
+    },
     commit: (token, from, to, title, author) => {
       const manifest = pending.get(token);
       if (!manifest) throw new Error('导入预览已过期，请重新打开文件或链接。');

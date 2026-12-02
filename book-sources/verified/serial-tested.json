@@ -1,0 +1,81 @@
+[
+  {
+    "bookSourceName": "纵横中文（连载测试）",
+    "bookSourceUrl": "https://www.zongheng.com/#zhiye-serial",
+    "bookSourceGroup": "连载验收",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookSourceComment": "使用纵横公开搜索与目录。测试公开首章。",
+    "searchUrl": "https://search.zongheng.com/search/book?keyword={{key}}&sort=null&pageNo={{page}}&pageNum=20&isFromHuayu=0",
+    "ruleSearch": {
+      "bookList": "data.datas.list",
+      "name": "name##\\<font color\\=\\\"RED\\\"\\>|\\<\\/font\\>",
+      "author": "authorName",
+      "bookUrl": "https://bookapi.zongheng.com/api/chapter/getChapterList,{\"method\":\"POST\",\"body\":\"bookId={$.bookId}\"}",
+      "lastChapter": "chapterName"
+    },
+    "ruleToc": {
+      "chapterList": "result.chapterList[*].chapterViewList[*]",
+      "chapterName": "chapterName",
+      "chapterUrl": "https://read.zongheng.com/chapter/{$.bookId}/{$.chapterId}.html",
+      "isVip": "level"
+    },
+    "ruleContent": {
+      "content": ".content@p@text"
+    }
+  },
+  {
+    "bookSourceName": "Kakuyomu（连载测试）",
+    "bookSourceUrl": "https://kakuyomu.jp/#zhiye-serial",
+    "bookSourceGroup": "连载验收",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookSourceComment": "日文连载站，按日文书名测试。",
+    "searchUrl": "/search?q={{key}}&page={{page}}",
+    "ruleSearch": {
+      "bookList": "class.NewBox_borderSize-bb-m__wEqyb",
+      "name": "class. Gap_size-4s__F67Nf Gap_direction-x__RsHk8@text",
+      "author": "class.WorkTitle_workLabelAuthor__Kxy5E@children@text",
+      "bookUrl": "class. Gap_size-4s__F67Nf Gap_direction-x__RsHk8@tag.a@href"
+    },
+    "ruleToc": {
+      "chapterList": "class.WorkTocSection_link__ocg9K",
+      "chapterName": "class.WorkTocSection_title__H2007@text##《　|　》",
+      "chapterUrl": "tag.a@href"
+    },
+    "ruleContent": {
+      "content": "class.widget-episode-inner@tag.p@text"
+    }
+  },
+  {
+    "bookSourceName": "速读谷（连载测试）",
+    "bookSourceUrl": "https://www.suduguu.com/#zhiye-serial",
+    "bookSourceGroup": "连载验收",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookSourceComment": "使用当前可访问域名，支持作品页静态目录和正文分页。",
+    "searchUrl": "/i/sor.aspx?key={{key}}&page={{page}}",
+    "ruleSearch": {
+      "bookList": ".item .itemtxt",
+      "name": "h3 a@text",
+      "author": "p a@text##^作者[：:]\\s*##",
+      "bookUrl": "h3 a@href",
+      "kind": "p span@text",
+      "lastChapter": "ul li:first-child a@text"
+    },
+    "ruleBookInfo": {
+      "name": ".itemtxt h1 a@text",
+      "author": ".itemtxt p a@text##^作者[：:]\\s*##",
+      "intro": ".intro@text"
+    },
+    "ruleToc": {
+      "chapterList": "#list a[href$=\".html\"]",
+      "chapterName": "text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": ".con@html",
+      "nextContentUrl": "//a[normalize-space(.)=\"下一页\"]/@href"
+    }
+  }
+]
