@@ -1,7 +1,7 @@
 const { createHash, randomUUID }=require('node:crypto');
 const iconv=require('iconv-lite');
 const JSON5=require('json5');
-const { inputUrl,getCatalog,fetchChapter }=require('./sources.cjs');
+const { inputUrl,getCatalog,fetchChapter,isSudu }=require('./sources.cjs');
 const { pageContext,rows,field,paragraphs,javascript }=require('./source-rules.cjs');
 const { coverAddress,descriptionText }=require('./book-metadata.cjs');
 
@@ -12,7 +12,7 @@ const catalogOnly = source => source.zhiyeGenerated?.mode === 'link' && !source.
 
 const DEFAULT_ID='builtin:suduguu';
 const comparable=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,'');
-const isDefault=value=>/^(?:www\.)?suduguu\.com$/iu.test(inputUrl(value).hostname);
+const isDefault=isSudu;
 const DEFAULT_SOURCE={
   bookSourceName:'速读谷',bookSourceUrl:'https://www.suduguu.com',bookSourceGroup:'内置',bookSourceType:0,enabled:true,
   searchUrl:'/i/sor.aspx?key={{key}}&page={{page}}',
@@ -254,7 +254,9 @@ async function searchSource(entry,key,page,fetchPage) {
 }
 
 async function sourceCatalog(entry,result,fetchPage,metadataOnly=false) {
-  if(entry.id===DEFAULT_ID)return {...await getCatalog(result.url,fetchPage,metadataOnly),sourceId:entry.id};
+  if(entry.id===DEFAULT_ID||!result.request&&isSudu(result.url)&&/^\/\d+(?:\/|$)/u.test(inputUrl(result.url).pathname)) {
+    return {...await getCatalog(result.url,fetchPage,metadataOnly),sourceId:entry.id};
+  }
   const raw=usableSource(entry.definition);
   const infoRule=raw.ruleBookInfo??{};
   const tocRule=raw.ruleToc;

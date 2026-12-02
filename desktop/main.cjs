@@ -154,9 +154,13 @@ function handlers() {
     bookCover: id => library.bookCover(id),
     fillBookMetadata: async id => {
       const {book}=library.detail(id);
-      if(book.source!=='web'||book.description&&book.has_cover)return false;
-      const details=await sourceRegistry.catalogForBook(book,true);
+      if(book.source!=='web'||book.description&&book.has_cover&&!book.synopsis_placeholder&&!book.catalog_incomplete)return false;
+      const details=await sourceRegistry.catalogForBook(book,!book.catalog_incomplete);
       const cover=book.has_cover?'':await fetchCover(details.coverUrl,fetchHtml);
+      if(book.catalog_incomplete) {
+        library.refresh(id,{...details,cover});
+        return true;
+      }
       return library.transaction(()=>library.fillBookMetadata(id,{description:details.description,cover}));
     },
     updateBook: (id,changes,image) => {

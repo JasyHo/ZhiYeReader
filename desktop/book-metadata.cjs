@@ -8,6 +8,10 @@ function descriptionText(value) {
     htmlParagraphs(text).join('\n'):text).slice(0,2000);
 }
 
+function suduDescriptionPlaceholder(value) {
+  return /^(?:速读谷提供|《[^》]+》无错字精校版).{4,}(?:免费阅读|最新章节|全文阅读|全本|清爽|精校|在线阅读)/us.test(String(value??'').trim());
+}
+
 function coverAddress(value,base) {
   if(!value)return '';
   try {
@@ -36,4 +40,4 @@ async function fetchCover(url,fetchPage) {
   } catch { return ''; }
 }
 
-module.exports={MAX_COVER_BYTES,descriptionText,coverAddress,coverData,fetchCover};
+module.exports={MAX_COVER_BYTES,descriptionText,suduDescriptionPlaceholder,coverAddress,coverData,fetchCover};

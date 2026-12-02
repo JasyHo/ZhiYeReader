@@ -1,6 +1,8 @@
 const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const { normalize } = require('./text.cjs');
+const { isSudu } = require('./sources.cjs');
+const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 
 const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', mode: 'scroll', script: 'original', scrollSpeed: 32 });
@@ -84,6 +86,7 @@ class Library {
         manifest.sourceId || manifest.sourceDefinition;
       if (source && !this.getSetting(sourceKey,null)) this.putSetting(sourceKey,source);
       this.fillBookMetadata(id,manifest);
+      if(manifest.completeSuduCatalog)this.putSetting('sudu-catalog-complete:'+id,true);
       const changed = this.addChapters(id, manifest.chapters);
       if (changed) this.run('UPDATE books SET updated=? WHERE id=?', now, id);
       return { id, added: changed, existing: Boolean(existing) };
@@ -106,7 +109,11 @@ class Library {
   }
 
   books() {
-    return this.all("SELECT b.*, EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
+    const books=this.all("SELECT b.*, EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover, EXISTS(SELECT 1 FROM settings s WHERE s.key='sudu-catalog-complete:'||b.id) AS complete_sudu_catalog, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
+    return books.map(book=>({...book,
+      synopsis_placeholder:isSudu(book.url)&&suduDescriptionPlaceholder(book.description),
+      catalog_incomplete:isSudu(book.url)&&book.total>=999&&!book.complete_sudu_catalog
+    }));
   }
 
   detail(id) {
@@ -135,6 +142,8 @@ class Library {
       const book = this.get('SELECT * FROM books WHERE id=?', id);
       if (!book || book.origin !== catalog.key) throw new Error('书源地址与书架条目不一致。');
       const added = this.addChapters(id, catalog.chapters);
+      this.fillBookMetadata(id,catalog);
+      if(catalog.completeSuduCatalog)this.putSetting('sudu-catalog-complete:'+id,true);
       if (added) this.run('UPDATE books SET updated=? WHERE id=?', Date.now(), id);
       return added;
     });
@@ -187,6 +196,8 @@ class Library {
           chapter.key, index, chapter.title, chapter.url, previous.id);
       });
       this.addChapters(bookId, catalog.chapters);
+      this.putSetting('sudu-catalog-complete:'+bookId,Boolean(catalog.completeSuduCatalog));
+      if(!catalog.completeSuduCatalog)this.run('DELETE FROM settings WHERE key=?','sudu-catalog-complete:'+bookId);
       this.run('UPDATE books SET origin=?,url=?,updated=? WHERE id=?', catalog.key, catalog.url, Date.now(), bookId);
       const sourceKey='source-for-book:'+bookId;
       const source = catalog.sourceId && catalog.sourceRequest ? {id:catalog.sourceId,request:catalog.sourceRequest} :
@@ -203,7 +214,7 @@ class Library {
     return this.transaction(()=>{
       const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
       if(!deleted)return false;
-      this.run('DELETE FROM settings WHERE key IN (?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id);
+      this.run('DELETE FROM settings WHERE key IN (?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id);
       this.putSetting('reading-tabs',this.workspaceTabs());
       return true;
     });
@@ -215,9 +226,11 @@ class Library {
   }
 
   fillBookMetadata(id, {description,cover}) {
-    const book=this.get('SELECT description FROM books WHERE id=?',id);
+    const book=this.get('SELECT url,description FROM books WHERE id=?',id);
     if(!book)return false;
-    const addDescription=Boolean(description&&!book.description);
+    const sudu=isSudu(book.url);
+    const addDescription=Boolean(description&&(!book.description||sudu&&suduDescriptionPlaceholder(book.description))
+      &&(!sudu||!suduDescriptionPlaceholder(description)));
     const addCover=Boolean(cover&&!this.bookCover(id));
     if(addCover)this.putSetting('cover-for-book:'+id,cover);
     if(addCover||addDescription)this.run('UPDATE books SET description=?,updated=? WHERE id=?',

@@ -33,7 +33,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
   },[id]);
   useEffect(()=>{
     const book=detail?.book;
-    if(!book||book.source!=='web'||book.description&&book.has_cover||metadataAttempted.current)return;
+    if(!book||book.source!=='web'||book.description&&book.has_cover&&!book.synopsis_placeholder&&!book.catalog_incomplete||metadataAttempted.current)return;
     metadataAttempted.current=true;
     void api.fillBookMetadata(id).catch(()=>{});
   },[detail?.book,id]);
@@ -57,6 +57,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
   }
   if(!detail) return <section className="content"><button className="plain" onClick={back}><ArrowLeft size={17}/>返回书架</button><p role={error?'alert':'status'}>{error||'正在打开作品…'}</p></section>;
   const {book,chapters,editions}=detail;
+  const synopsis=book.synopsis_placeholder?'':book.description;
   const list=chapters.filter(row=>row.title.includes(query.trim())&&(readFilter==='all'||Boolean(row.read_at)===(readFilter==='read')));
   if(tocOrder==='desc')list.reverse();
   const chapterText=(row:Chapter)=>row.state==='ready'?'已离线':row.state==='failed'?'待重试':'在线';
@@ -70,10 +71,11 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
         <p className="book-source">{sourceLabel[book.source]}{book.categories&&' / '+book.categories}</p>
         <h1>{book.title}</h1><p className="byline">{book.author||'作者未填写'}</p>
         <div className="book-synopsis"><h2>简介</h2>
-          <p className={'synopsis'+(book.description?'':' muted')}>{book.description||'暂无简介，可在「编辑书籍」补充。'}</p>
+          <p className={'synopsis'+(synopsis?'':' muted')}>{synopsis||'暂无简介，可在「编辑书籍」补充。'}</p>
         </div>
         <p className="muted">{book.total} 章 · {book.saved} 章已离线 · {formatSize(book.bytes)}</p>
-        <p className="chapter-read-count">已读 {book.read_count} / {book.total} 章</p>
+        {book.current_ordinal!==null&&<p className="chapter-read-count">续读位置 第 {book.current_ordinal+1} / {book.total} 章 · 本章 {book.percent??0}%</p>}
+        <p className="muted">已读 {book.read_count} / {book.total} 章</p>
         <div className="actions">
           <button className="primary" onClick={()=>read()}><BookOpen size={18}/>{book.chapter_id?'继续阅读':'开始阅读'}</button>
           {book.source==='web'&&<>
@@ -90,8 +92,8 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
         <option value="reading">在读</option><option value="later">待读</option><option value="finished">已读完</option>
       </select></label>
       <button className="plain" onClick={()=>void perform(()=>api.updateBook(id,{pinned:book.pinned?0:1}))}>{book.pinned?'取消置顶':'置顶'}</button>
-      <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setDescription(book.description);setCoverFile(undefined);setError('');setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
-      {book.source==='web'&&(!book.description||!book.has_cover)&&<button className="plain" disabled={busy}
+      <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setDescription(synopsis);setCoverFile(undefined);setError('');setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
+      {book.source==='web'&&(!synopsis||!book.has_cover)&&<button className="plain" disabled={busy}
         onClick={()=>void perform(()=>api.fillBookMetadata(id),added=>added?'已补充书籍资料':'该书源没有提供更多可用资料')}>补全书籍资料</button>}
       <button className="plain" disabled={!book.saved} onClick={()=>setExportDialog(true)}>导出</button>
       <button className="plain book-delete" disabled={busy} onClick={()=>{setError('');setConfirmDelete(true);}}><Trash2 size={15}/>删除书籍</button>

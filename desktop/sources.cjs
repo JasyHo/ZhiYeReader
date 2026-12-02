@@ -2,7 +2,7 @@ const { load } = require('cheerio');
 const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
 const { extractParagraphs } = require('./content.cjs');
-const { coverAddress,descriptionText } = require('./book-metadata.cjs');
+const { coverAddress,descriptionText,suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 
 const MAX_HTML = 5 * 1024 * 1024;
 
@@ -116,7 +116,36 @@ function chapterLinks($, selector, base, accept = () => true) {
   });
 }
 
-function isSudu(url) { return /^(?:www\.)?suduguu\.com$/iu.test(url.hostname); }
+function isSudu(value) {
+  const url=typeof value==='string'?URL.parse(value):value;
+  return Boolean(url&&/^(?:www\.)?suduguu\.com$/iu.test(url.hostname));
+}
+
+async function suduChapters(first,base,fetchHtml) {
+  const volume=new URL(base).pathname.match(/^\/(\d+)\//u)?.[1];
+  if(!volume)return [];
+  const chapterPath=new RegExp('^/'+volume+'/\\d+\\.html$','u');
+  const pagePath=new RegExp('^/'+volume+'/p-[1-9]\\d*\\.html$','u');
+  const chapters=new Map(),seen=new Set();
+  let $=first;
+  let current=base;
+  while(current&&!seen.has(current)) {
+    if(seen.size>=30)throw new Error('速读谷目录分页超过 30 页。');
+    seen.add(current);
+    for(const chapter of chapterLinks($,'#list a[href]',current,item=>chapterPath.test(item.pathname))) {
+      if(!chapters.has(chapter.key))chapters.set(chapter.key,chapter);
+    }
+    const next=$('#pages a[href]').toArray().find(node=>/^(下一页|下页)$/u.test($(node).text().trim()));
+    current=next?sameOrigin($(next).attr('href'),current):null;
+    if(!current)break;
+    if(!pagePath.test(new URL(current).pathname)||seen.has(current))throw new Error('速读谷目录分页链接异常。');
+    const page=await fetchHtml(current);
+    if(!sameOrigin(page.url,base)||!pagePath.test(new URL(page.url).pathname))throw new Error('速读谷没有返回预期的下一页目录。');
+    $=load(page.html);
+    if(!$('#list a[href]').length)throw new Error('速读谷下一页没有章节。');
+  }
+  return [...chapters.values()];
+}
 
 async function getCatalog(value, fetchHtml, metadataOnly=false) {
   let starting = inputUrl(value);
@@ -135,20 +164,21 @@ async function getCatalog(value, fetchHtml, metadataOnly=false) {
   const author = meta('og:novel:author') || $('.itemtxt a, [rel=author], .author').toArray()
     .map(node => $(node).text().trim()).find(text => /^作者[:：]/u.test(text))?.replace(/^作者[:：]\s*/u, '') || '';
   const categories = meta('og:novel:category') || $('.itemtxt p span').last().text().trim();
-  const description = descriptionText(meta('og:novel:description')||meta('og:description')||$('meta[name=description]').attr('content')||
-    $('.intro, #intro, .description').first().html());
+  const snippets=sudu?
+    [extractParagraphs($,$('.des').first()).join('\n'),$('.intro, #intro, .description').first().html(),meta('og:novel:description')]:
+    [meta('og:novel:description'),meta('og:description'),$('meta[name=description]').attr('content'),$('.intro, #intro, .description').first().html()];
+  const description=snippets.map(descriptionText).find(value=>value&&(!sudu||!suduDescriptionPlaceholder(value)))||'';
   const cover=$('#fmimg img, img.book-cover, .book-cover img, .item .img img, .item img').first();
   const coverUrl=coverAddress(meta('og:image')||$('meta[name="twitter:image"]').attr('content')||
     cover.attr('data-src')||cover.attr('src'),url);
   const details={title,author,categories,description,coverUrl};
   if(metadataOnly)return details;
-  const volume = new URL(url).pathname.match(/^\/(\d+)\//u)?.[1];
   const chapters = sudu
-    ? chapterLinks($, '#list a[href]', url, item => new RegExp('^/' + volume + '/\\d+\\.html$').test(item.pathname))
+    ? await suduChapters($,url,fetchHtml)
     : chapterLinks($, '#list a[href], #chapters a[href], .chapter-list a[href], .catalog a[href], [data-chapters] a[href]', url);
   if (!title || !chapters.length) throw new Error('没有识别到章节目录。请尝试小说的目录页。');
   return { ...details, source: 'web',
-    url, key: 'web:' + url, chapters };
+    url, key:'web:'+url, chapters,completeSuduCatalog:sudu };
 }
 
 async function fetchChapter(value, fetchHtml) {
@@ -183,4 +213,4 @@ async function fetchChapter(value, fetchHtml) {
   return { title, paragraphs };
 }
 
-module.exports = { createFetcher, getCatalog, fetchChapter, inputUrl, localAddress };
+module.exports = { createFetcher, getCatalog, fetchChapter, inputUrl, localAddress,isSudu };

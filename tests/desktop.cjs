@@ -231,6 +231,7 @@ async function run() {
   log('书内中文搜索跳转、保存书签和笔记、查目录、上一章');
 
   await leaveReader();
+  await visible(page.getByText(/续读位置 第 1 \/ 2 章 · 本章 \d+%/u));
   const epub=join(scratch,'导出图书.epub');
   await dialogStub('save',epub);
   await button('导出').click();

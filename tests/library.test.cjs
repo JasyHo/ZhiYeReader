@@ -291,3 +291,51 @@ test('EPUB 原封面与简介可导入、备份恢复，自动补全保留手动
   assert.equal(database.deleteBook(id),true);
   assert.equal(database.bookCover(id),'');
 });
+
+
+test('速读谷跨页补齐已有目录、替换旧宣传摘要并保留续读和离线章节',async t=>{
+  const {database}=testDatabase(t);
+  const site='https://www.suduguu.com';
+  const url=site+'/239/';
+  const chapter=(number)=>'<a href="/239/'+number+'.html">第'+number+'章 目录验收</a>';
+  const oldDescription='速读谷提供验收作者创作的小说《目录验收》全本免费阅读，页面清爽无弹窗。';
+  const source={url,source:'web',key:'web:'+url,title:'目录验收',author:'验收作者',categories:'',description:oldDescription,
+    chapters:Array.from({length:999},(_,index)=>({key:url+(index+1)+'.html',url:url+(index+1)+'.html',title:'第'+(index+1)+'章'}))};
+  const {id}=database.add(source);
+  const before=database.detail(id);
+  const active=before.chapters[998].id;
+  database.setBody(active,['第一段。','第二段。']);
+  database.saveProgress(id,active,{paragraph:1,offset:2,percent:60});
+  database.setRead(id,active,true);
+  assert.equal(before.book.catalog_incomplete,true);
+  assert.equal(before.book.synopsis_placeholder,true);
+  const pageRequests=[];
+  const fetchPage=async address=>{
+    pageRequests.push(address);
+    const first=address===url;
+    const list=first?Array.from({length:999},(_,i)=>chapter(i+1)).join(''):chapter(999)+chapter(1000)+chapter(1001);
+    return {url:address,html:'<meta name="description" content="'+oldDescription+'"><h1>目录验收</h1>'+
+      '<div class="des bb"><p>真实简介的第一段。</p><p>真实简介的第二段。</p></div>'+
+      '<div id="list">'+list+'</div>'+(first?'<div id="pages"><a href="p-2.html#dir">下一页</a></div>':'')};
+  };
+  const catalog=await getCatalog(url,fetchPage);
+  assert.deepEqual(pageRequests,[url,url+'p-2.html']);
+  assert.equal(catalog.chapters.length,1001);
+  assert.equal(catalog.description,'真实简介的第一段。\n真实简介的第二段。');
+  assert.equal(database.refresh(id,catalog),2);
+  const updated=database.detail(id);
+  assert.equal(updated.book.total,1001);
+  assert.equal(updated.book.catalog_incomplete,false);
+  assert.equal(updated.book.description,catalog.description);
+  assert.equal(updated.book.synopsis_placeholder,false);
+  assert.equal(updated.chapters[998].id,active);
+  assert.equal(updated.book.saved,1);
+  assert.equal(updated.book.read_count,1);
+  assert.equal(updated.book.current_ordinal,998);
+  assert.equal(updated.position.chapter_id,active);
+  assert.equal(updated.position.percent,60);
+  assert.deepEqual(database.chapter(active).paragraphs,['第一段。','第二段。']);
+  const info=await getCatalog(url,fetchPage,true);
+  assert.equal(info.description,catalog.description);
+  assert.equal(pageRequests.length,3);
+});
