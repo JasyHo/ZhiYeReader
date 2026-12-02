@@ -11,7 +11,17 @@ function sourceFixture() {
     response.setHeader('Content-Type','text/html; charset=utf-8');
     const json=data=>{response.setHeader('Content-Type','application/json; charset=utf-8');response.end(JSON.stringify(data));};
     const paragraphs='<p>段落甲，支持离线阅读。</p><script>throw new Error("脚本不应运行")</script><p>段落乙，原文内容。</p>';
-    if (url.pathname === '/share') {
+    if (url.pathname === '/share-js') {
+      json([scriptDefinition('http://'+request.headers.host)]);
+    } else if (url.pathname === '/js/search') {
+      json({data:{books:url.searchParams.get('q')==='雾港'?[{id:42,title:'  雾港的回信  '}]:[]}});
+    } else if (url.pathname === '/js/book/42') {
+      json({title:'雾港的回信'});
+    } else if (url.pathname === '/js/toc'&&url.searchParams.get('id')==='42') {
+      json({items:[{id:1,title:'第一章 码头••'},{id:2,title:'第二章 来信••'}]});
+    } else if (/^\/js\/read\/42_[12]$/u.test(url.pathname)) {
+      json({content:['这段正文经 Legado 脚本读取。','下一段也保存在离线缓存。']});
+    } else if (url.pathname === '/share') {
       const {css,json: api}=sourceDefinitions('http://' + request.headers.host);
       response.setHeader('Content-Type','application/octet-stream');
       response.end('\ufeff' + JSON.stringify({bookSources:[css,api,css]}));
@@ -88,4 +98,16 @@ function sourceDefinitions(origin) {
   return {css,json};
 }
 
-module.exports={sourceFixture,sourceDefinitions};
+function scriptDefinition(origin) {
+  return {bookSourceName:'雾港脚本书源',bookSourceUrl:origin+'/js/',enabled:true,bookSourceType:0,
+    jsLib:'function clean(value){return String(value).trim().replace("••","")}',
+    searchUrl:'@js: "/js/search?q="+java.encodeURI(key)+"&p="+(page-1)',
+    ruleSearch:{bookList:'<js>JSON.parse(result).data.books</js>',name:'title@js:clean(result)',
+      bookUrl:'@js:"/js/book/"+java.getString("id",result)'},
+    ruleBookInfo:{name:'title',tocUrl:'/js/toc?id={{java.put("bid", baseUrl.split("/").pop())}}'},
+    ruleToc:{chapterList:'$.items[*]',chapterName:'$.title@js:java.toNumChapter(clean(result))',
+      chapterUrl:'@js:"/js/read/{{java.get(\'bid\')}}_{{$.id}}"'},
+    ruleContent:{content:'<js>return JSON.parse(result).content.map(line=>"<p>"+line+"</p>").join("")</js>'}};
+}
+
+module.exports={sourceFixture,sourceDefinitions,scriptDefinition};

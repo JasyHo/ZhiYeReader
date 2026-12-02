@@ -122,7 +122,7 @@ async function run() {
   await shown(page.getByRole('heading',{name:'海湾 CSS',exact:true}));
 
   const file=join(profile,'sources.json');
-  const scripted={...css,bookSourceName:'脚本示例',bookSourceUrl:origin+'/js/',searchUrl:'@js:ignored'};
+  const scripted={...css,bookSourceName:'脚本示例',bookSourceUrl:origin+'/legacy-app-js/',searchUrl:'@js:java.ajax("https://example.com/")'};
   const broken={...css,bookSourceName:'失败示例',bookSourceUrl:origin+'/broken/',searchUrl:'/unavailable'};
   await writeFile(file,JSON.stringify([css,json,scripted,broken,{bookSourceName:'错误结构'}]));
   await selectFile('open',file);
@@ -181,6 +181,28 @@ async function run() {
   await nav('在线搜书').click();
   await search();
   assert.equal(await page.locator('.online-search-results').getByText('海边的纸船',{exact:true}).count(),0);
+  await nav('书源管理').click();
+  await buttons('链接导入').click();
+  const scriptedImport=modal('链接导入书源');
+  await scriptedImport.getByRole('textbox',{name:'书源链接'}).fill(origin+'/share-js');
+  await buttons('导入链接',scriptedImport).click();
+  await shown(page.getByRole('heading',{name:'雾港脚本书源'}));
+  await buttons('测试 雾港脚本书源').click();
+  const scriptedTest=modal('测试 雾港脚本书源');
+  await scriptedTest.getByRole('searchbox',{name:'测试书名或作者'}).fill('雾港');
+  await buttons('开始测试',scriptedTest).click();
+  await shown(scriptedTest.getByRole('heading',{name:'完整测试通过'}));
+  await buttons('关闭',scriptedTest).click();
+  await nav('在线搜书').click();
+  await page.getByRole('combobox',{name:'搜索范围'}).selectOption({label:'雾港脚本书源'});
+  await page.getByRole('searchbox',{name:'书名或作者'}).fill('雾港');
+  await buttons('搜索图书').click();
+  await page.locator('.online-search-results button').click();
+  await shown(importing.getByRole('heading',{name:'已识别 2 章'}));
+  await importing.getByRole('spinbutton',{name:'结束章节'}).fill('1');
+  await buttons('加入书架',importing).click();
+  await shown(page.locator('.book-page').getByText(/2 章 · 1 章已离线/u));
+  await nav('在线搜书').click();
   await mkdir(join(root,'test-results'),{recursive:true});
   await page.screenshot({path:join(root,'test-results','online-search.png')});
   await nav('书源管理').click();
@@ -196,8 +218,14 @@ async function run() {
   await buttons('打开作品 纸上航线').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText(/fresh\/chapter-1 的离线验收正文/u));
+  await buttons('书架',page.locator('.reader-top')).click();
+  await buttons('返回').click();
+  await buttons('打开作品 雾港的回信').click();
+  await buttons('开始阅读').click();
+  await shown(page.locator('.reader-article p').getByText('这段正文经 Legado 脚本读取。',{exact:true}));
   assert.deepEqual(errors,[]);
   console.log('PASS 停用书源从在线搜索排除；停站并重启后仍可阅读已保存的两页正文');
+  console.log('PASS 原始 Legado 脚本通过链接导入、搜索、目录和下载，停站重启后可离线阅读');
 }
 
 run().catch(async error=>{

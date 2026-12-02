@@ -26,6 +26,7 @@
     "jsonpath-plus": "11.3.0",
     "lucide-react": "1.85.0",
     "opencc-js": "1.4.2",
+    "quickjs-emscripten": "0.32.0",
     "re2-wasm": "1.0.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"

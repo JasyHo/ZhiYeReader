@@ -181,6 +181,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
           <div><h2>{item.name}</h2><p className="muted break">{item.url}{item.group?' · '+item.group:''}</p>
           {!item.searchable&&<p className="muted">支持目录链接和正文解析</p>}
           {item.adapted&&<p className="muted">使用纸页适配规则</p>}
+          {item.scripted&&!item.warning&&<p className="muted">包含 JavaScript 规则</p>}
           {item.warning&&<p className="source-warning">{item.warning}</p>}
           {item.checked&&<p className="muted">{item.checked.ok?(item.searchable?'搜索、目录、正文已通过':'目录、正文已通过'):'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
           </div>
