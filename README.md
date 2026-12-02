@@ -2,7 +2,7 @@
 
 Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/JasyHo/ZhiYeReader/releases) 下载带版本号的 Windows ZIP，解压后打开 `ZhiYeReader-win32-x64\ZhiYeReader.exe`。需要把程序带到另一台电脑时，复制整个文件夹。
 
-本次归档 1.0.0、1.1.0、1.2.0 的原发布程序。1.4.1 为本地测试版。旧版 Release 的 `archive/*` 标签是二进制归档入口，没有完整旧版前端源码。
+当前源码版本为 1.4.1，正式程序及校验文件由发布工作流生成，下载入口见 Releases。1.0.0、1.1.0、1.2.0 的原发布程序也已归档；旧版的 `archive/*` 标签是二进制归档入口，没有完整旧版前端源码。
 
 [推送、更新和回滚规范](docs/RELEASE_WORKFLOW.md) · [版本清单](docs/releases/index.json) · [更新记录](CHANGELOG.md) · [GitHub 配置与验收](docs/GITHUB_SETUP.md)
 

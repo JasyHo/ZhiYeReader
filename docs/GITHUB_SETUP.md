@@ -2,6 +2,12 @@
 
 首次导入日期：2026-12-02。仓库：JasyHo/ZhiYeReader（公开）。
 
+## 1.4.1 发布验证
+
+本次上传包含书源链接导入、网页搜书、连载书源兼容修复、可导入书源样本，以及每项修改验收后立即提交本地 Git 的规范。以独立发布工作区固定源码，保留原开发分支。
+
+本地重新验证 22 项核心测试、生产构建、13 组桌面流程及 5 组模拟书源专项流程。正式发布由 PR 的 Windows validation 和标签触发的 Release Windows 工作流完成；发布程序启动、上一稳定版升级测试、ZIP 和 SHA-256 均由该工作流检查或生成，实际结果见 [Actions](https://github.com/JasyHo/ZhiYeReader/actions) 和 [v1.4.1](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1)。下文保留首次归档时的历史记录。
+
 ## 已完成的版本归档
 
 | 版本 | GitHub Release | 附件 |
