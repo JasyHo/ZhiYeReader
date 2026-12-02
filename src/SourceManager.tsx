@@ -157,17 +157,17 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
       <button className="secondary" disabled={busy} onClick={()=>{setLink('');setLinkFilter('');setProblem('');setImported(null);setLinkDialog(true);}}><Link2 size={16}/>链接导入</button>
       <button className="secondary" disabled={busy||!sources.length} onClick={()=>void saveFile()}><Download size={16}/>导出全部</button>
       {loaded&&!sources.some(item=>item.builtin)&&<button className="secondary" disabled={busy} onClick={()=>void restoreBuiltin()}>恢复内置书源</button>}
-    </div><input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);setSelection(new Set());}}/></div>
-    {!!list.length&&<div className="source-selection">
+    </div><div className="actions source-filter">
+      <button className="secondary" disabled={busy||!list.length} onClick={()=>setSelection(new Set(allSelected?[]:list.map(item=>item.id)))}>{allSelected?'取消全选':term?'全选筛选结果':'全选书源'}</button>
+      <input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);setSelection(new Set());}}/>
+    </div></div>
+    {!!selected.length&&<div className="source-selection">
+      <span className="muted" aria-live="polite">已选 {selected.length} 个</span>
       <div className="actions">
-        <button className="secondary" disabled={busy} onClick={()=>setSelection(new Set(allSelected?[]:list.map(item=>item.id)))}>{allSelected?'取消全选':term?'全选筛选结果':'全选书源'}</button>
-        <span className="muted" aria-live="polite">已选 {selected.length} 个</span>
-      </div>
-      {!!selected.length&&<div className="actions">
         <button className="secondary" disabled={busy||!selected.some(item=>!item.enabled&&!item.warning)} onClick={()=>void enableSelected(true)}>启用选中</button>
         <button className="secondary" disabled={busy||!selected.some(item=>item.enabled)} onClick={()=>void enableSelected(false)}>停用选中</button>
         <button className="danger" disabled={busy} onClick={()=>{setProblem('');setDeleting(selected);}}>删除选中</button>
-      </div>}
+      </div>
     </div>}
     {problem&&!editor&&!testing&&!linkDialog&&!deleting.length&&<p className="error" role="alert">{problem}</p>}
     {imported&&!editor&&<div className="source-import-status" role="status"><p>{importLabel(imported)}</p>
