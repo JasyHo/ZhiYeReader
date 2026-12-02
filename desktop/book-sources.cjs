@@ -487,24 +487,43 @@ class SourceRegistry {
     return {...entry.definition,enabled:entry.enabled};
   }
 
-  async search(key,page,id=null) {
+  async search(key,page,id=null,options={}) {
     const keyword=String(key??'').trim().slice(0,120);
     if(!keyword)throw new Error('请输入书名或作者。');
     const current=Math.max(1,Math.floor(Number(page)||1));
-    const entries=id?[this.one(id,true)]:this.entries().filter(item=>item.enabled&&!compatibility(item.definition)&&!catalogOnly(item.definition));
+    let entries=id?[this.one(id,true)]:this.entries().filter(item=>item.enabled&&!compatibility(item.definition)&&!catalogOnly(item.definition));
+    if(options.ids) {const wanted=new Set(options.ids);entries=entries.filter(entry=>wanted.has(entry.id));}
     if(!entries.length)throw new Error('请先启用至少一个可以搜索的书源。');
     if (id && catalogOnly(entries[0].definition)) throw new Error('这个书源只能通过目录链接使用。');
+    options.onStart?.(entries.map(entry=>({id:entry.id,name:entry.definition.bookSourceName,books:[],error:'',state:'queued'})));
     const result=new Array(entries.length);
     let cursor=0;
     await Promise.all(Array.from({length:Math.min(4,entries.length)},async()=>{
       for(let index=cursor++;index<entries.length;index=cursor++) {
+        if(options.signal?.aborted)break;
         const entry=entries[index];
         const base={id:entry.id,name:entry.definition.bookSourceName};
-        try {result[index]={...base,books:await searchSource(entry,keyword,current,this.fetchPage),error:''};}
-        catch(error) {result[index]={...base,books:[],error:message(error)};}
+        options.onResult?.({...base,books:[],error:'',state:'searching'});
+        const started=Date.now();
+        const deadline=AbortSignal.timeout(options.timeout??12000);
+        const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
+        const fetchPage=(url,spec={})=>{signal.throwIfAborted();return this.fetchPage(url,{...spec,signal});};
+        try {
+          const books=await new Promise((resolve,reject)=>{
+            const aborted=()=>reject(signal.reason);
+            signal.addEventListener('abort',aborted,{once:true});
+            Promise.resolve().then(()=>{signal.throwIfAborted();return searchSource(entry,keyword,current,fetchPage);}).then(resolve,reject)
+              .finally(()=>signal.removeEventListener('abort',aborted));
+          });
+          result[index]={...base,books,error:'',state:'done',elapsedMs:Date.now()-started};
+        } catch(error) {
+          if(options.signal?.aborted)break;
+          result[index]={...base,books:[],error:message(error),state:'failed',elapsedMs:Date.now()-started};
+        }
+        if(!options.signal?.aborted)options.onResult?.(result[index]);
       }
     }));
-    return result;
+    return result.filter(Boolean);
   }
 
   async test(id,key) {

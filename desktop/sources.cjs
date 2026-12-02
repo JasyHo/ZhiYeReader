@@ -32,19 +32,22 @@ function inputUrl(value) {
 
 function createFetcher({ localOrigin, request = fetch } = {}) {
   return async function fetchHtml(value, options = {}) {
+    const signal=options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(options.timeout??15000)]):AbortSignal.timeout(options.timeout??15000);
     let url = inputUrl(value);
     let method=options.method??'GET';
     let data=options.body;
     for (let attempt = 0; attempt < 5; attempt++) {
+      signal.throwIfAborted();
       if (url.origin !== localOrigin) {
         const host = url.hostname.replace(/^\[|\]$/g, '');
         const addresses = await lookup(host, { all: true });
+        signal.throwIfAborted();
         if (!addresses.length || addresses.some(({ address }) => localAddress(address))) {
           throw new Error('书源需要使用可公开访问的地址。');
         }
       }
       const response = await request(url, {
-        redirect: 'manual', signal: AbortSignal.timeout(options.timeout ?? 15000), method, body:data, credentials:'omit',
+        redirect: 'manual', signal, method, body:data, credentials:'omit',
         headers: { 'User-Agent': 'ZhiYeReader/1.3 (desktop personal reader)', Accept: 'text/html,application/xhtml+xml,application/json', ...options.headers }
       });
       if (response.status >= 300 && response.status < 400) {

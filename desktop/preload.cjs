@@ -3,7 +3,7 @@ const methods = [
   'books','collections','saveCollection','deleteCollection','setBookCollections','workspaceTabs','saveWorkspaceTabs','setRead','discover','autoCheck','setAutoCheck','detail','deleteBook','sample','updateBook','bookCover','fillBookMetadata','choose','chooseFolder','importPicked','releaseBatch','importFile','previewFile','previewWeb','commit',
   'chapter','preload','enqueue','jobs','jobAction','refresh','addEdition','switchEdition','clearDownloads',
   'progress','style','saveStyle','search','marks','addMark','deleteMark','readTime',
-  'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','previewSource',
+  'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','startOnlineSearch','cancelOnlineSearch','previewSource',
   'backup','restore','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];
 const pendingWrites=new Set();
@@ -25,6 +25,11 @@ contextBridge.exposeInMainWorld('readerApi', {
     }
     return work;
   }])),
+  onOnlineSearch:callback=>{
+    const listener=(_event,update)=>callback(update);
+    ipcRenderer.on('reader:online-search',listener);
+    return ()=>ipcRenderer.removeListener('reader:online-search',listener);
+  },
   onBeforeClose:callback=>{
     beforeClose=callback;
     return ()=>{if(beforeClose===callback)beforeClose=undefined;};

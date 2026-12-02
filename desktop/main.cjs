@@ -25,6 +25,7 @@ let closeApproved=false;
 let closeRequest=null;
 let closeTimer;
 const pending = new Map();
+const onlineSearches=new Map();
 const pickedBatches = new Map();
 const name = '纸页阅读器';
 const testing = !app.isPackaged && process.env.ZHIYE_TEST === '1';
@@ -145,6 +146,25 @@ function handlers() {
     restoreBuiltinSource: () => sourceRegistry.restoreBuiltin(),
     testSource: (id,key) => sourceRegistry.test(id,key),
     searchOnline: (keyword,page,id) => sourceRegistry.search(keyword,page,id),
+    startOnlineSearch: async (requestId,keyword,page,id,ids) => {
+      if(typeof requestId!=='string'||requestId.length>80||!requestId)throw new Error('搜索请求无效。');
+      if(ids!==undefined&&(!Array.isArray(ids)||ids.some(value=>typeof value!=='string')))throw new Error('请选择有效的搜索书源。');
+      for(const controller of onlineSearches.values())controller.abort();
+      onlineSearches.clear();
+      const controller=new AbortController();
+      onlineSearches.set(requestId,controller);
+      const notify=update=>{
+        if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('reader:online-search',{requestId,...update});
+      };
+      try {
+        await sourceRegistry.search(keyword,page,id||null,{signal:controller.signal,ids,
+          onStart:sources=>notify({type:'start',sources}),onResult:result=>notify({type:'source',result})});
+      } finally {
+        if(onlineSearches.get(requestId)===controller)onlineSearches.delete(requestId);
+        notify({type:'done',cancelled:controller.signal.aborted});
+      }
+    },
+    cancelOnlineSearch: requestId => {onlineSearches.get(requestId)?.abort();},
     previewSource: async result => preview(await sourceRegistry.catalog(result)),
     autoCheck: () => library.getSetting('auto-update',false),
     setAutoCheck: enabled => {
@@ -333,5 +353,7 @@ app.on('before-quit',event=>{
   if(window&&!window.isDestroyed()&&!closeApproved) {event.preventDefault();prepareClose();}
 });
 app.on('will-quit',()=>{
+  for(const controller of onlineSearches.values())controller.abort();
+  onlineSearches.clear();
   clearInterval(autoTimer);clearTimeout(closeTimer);downloads?.close();library?.close();library=null;
 });

@@ -34,6 +34,7 @@ async function search() {
   await page.getByRole('searchbox',{name:'书名或作者'}).fill('海边');
   await buttons('搜索图书').click();
   await shown(page.locator('.online-search-results button').first());
+  await shown(buttons('搜索图书'));
 }
 
 async function disableSource(name) {
