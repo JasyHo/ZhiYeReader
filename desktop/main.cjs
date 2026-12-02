@@ -21,6 +21,9 @@ let downloads;
 let sourceRegistry;
 let autoTimer;
 let checking=false;
+let closeApproved=false;
+let closeRequest=null;
+let closeTimer;
 const pending = new Map();
 const pickedBatches = new Map();
 const name = '纸页阅读器';
@@ -272,8 +275,35 @@ function createWindow() {
   window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  window.on('close',event=>{
+    if(closeApproved)return;
+    event.preventDefault();
+    prepareClose();
+  });
   window.loadFile(join(__dirname,'..','dist','index.html'));
 }
+
+function prepareClose() {
+  if(closeRequest||!window||window.isDestroyed())return;
+  closeRequest=randomUUID();
+  window.webContents.send('reader:prepare-close',closeRequest);
+  closeTimer=setTimeout(()=>{
+    closeRequest=null;
+    dialog.showMessageBox(window,{type:'warning',title:'阅读记录尚未保存',message:'保存等待时间较长，窗口已保留。请稍后重试关闭。',buttons:['返回阅读器']});
+  },10000);
+}
+
+ipcMain.on('reader:close-result',(event,request,problem)=>{
+  if(event.sender!==window?.webContents||!request||request!==closeRequest)return;
+  clearTimeout(closeTimer);
+  closeRequest=null;
+  if(problem) {
+    void dialog.showMessageBox(window,{type:'error',title:'阅读记录保存失败',message:'窗口已保留，请重试关闭。',detail:String(problem).slice(0,300),buttons:['返回阅读器']});
+    return;
+  }
+  closeApproved=true;
+  window.close();
+});
 
 const lock = testing || app.requestSingleInstanceLock();
 if (!lock) app.quit();
@@ -298,4 +328,9 @@ else app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 }).catch(error => { console.error(error); app.exit(1); });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => { clearInterval(autoTimer); downloads?.close(); library?.close(); library = null; });
+app.on('before-quit',event=>{
+  if(window&&!window.isDestroyed()&&!closeApproved) {event.preventDefault();prepareClose();}
+});
+app.on('will-quit',()=>{
+  clearInterval(autoTimer);clearTimeout(closeTimer);downloads?.close();library?.close();library=null;
+});

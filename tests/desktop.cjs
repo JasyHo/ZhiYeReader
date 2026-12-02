@@ -572,6 +572,46 @@ async function run() {
   assert.equal(await page.evaluate(async()=>!(await window.readerApi.books()).some(book=>book.title==='第一本')),true);
   assert.equal(await readFile(join(batchFolder,'第一本.txt'),'utf8'),'批量导入的原创正文。');
   log('详情取消及确认删除、清理阅读标签、原始文件保留');
+  for(const method of ['window','quit']) {
+    await button('打开作品 测试长篇').click();
+    await button('继续阅读',page.locator('.book-page')).click();
+    await visible(page.locator('.reader-article h1'));
+    const expected=await page.locator('.reader-scroll').evaluate((el,ratio)=>{
+      el.scrollTop=(el.scrollHeight-el.clientHeight)*ratio;
+      const y=el.getBoundingClientRect().top+14;
+      const row=Array.from(el.querySelectorAll('[data-paragraph]')).find(item=>item.getBoundingClientRect().bottom>y);
+      return Number(row.dataset.paragraph);
+    },method==='window'?0.64:0.78);
+    const closed=electron.waitForEvent('close');
+    await electron.evaluate(({app,BrowserWindow},method)=>{
+      if(method==='quit')app.quit();else BrowserWindow.getAllWindows()[0].close();
+    },method);
+    await closed;electron=null;
+    await launch(origin);
+    const saved=await page.evaluate(async()=>{
+      const book=(await window.readerApi.books()).find(item=>item.title==='测试长篇');
+      return (await window.readerApi.detail(book.id)).position;
+    });
+    assert.ok(Math.abs(saved.paragraph-expected)<=1,'immediate '+method+' saves the final paragraph');
+    await button('打开作品 测试长篇').click();
+    await button('继续阅读',page.locator('.book-page')).click();
+    await visible(page.locator('.reader-article h1'));
+    assert.ok(Math.abs(await selectedParagraph()-expected)<=1,'resume after '+method);
+    await leaveReader();
+    await button('书架',page.getByRole('navigation',{name:'主导航'})).click();
+  }
+  log('滚动后立即关窗与应用退出均完成最后位置保存，重启准确续读且无页面报错');
+  await electron.evaluate(({dialog})=>{
+    global.__closeErrorShown=false;
+    dialog.showMessageBox=async(_window,options)=>{global.__closeErrorShown=options.title==='阅读记录保存失败';return {response:0};};
+  });
+  await page.evaluate(()=>window.readerApi.onBeforeClose(async()=>{throw new Error('模拟保存失败');}));
+  await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
+  await waitFor(()=>electron.evaluate(()=>global.__closeErrorShown),'save failure reported');
+  assert.equal(await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length),1);
+  await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
+  await page.evaluate(()=>window.readerApi.onBeforeClose(async()=>{}));
+  log('退出保存失败时保留窗口，避免无提示退出');
   assert.deepEqual(failures,[]);
 }
 

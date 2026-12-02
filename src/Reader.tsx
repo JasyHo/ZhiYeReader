@@ -39,6 +39,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const stableAnchor=useRef<Anchor>(top);
   const timer=useRef<number|undefined>(undefined);
   const readyRef=useRef(false);
+  const closingRef=useRef(false);
   const timeStart=useRef(Date.now());
   const lastChapter=useRef('');
   const [layoutChange,setLayoutChange]=useState(0);
@@ -60,16 +61,30 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     if (!readyRef.current) return;
     const seconds=Math.floor((Date.now()-timeStart.current)/1000);
     timeStart.current=Date.now();
-    if (seconds>0 && document.visibilityState==='visible') void api.readTime(bookId,Math.min(seconds,60));
-  },[bookId]);
+    if (seconds>0 && document.visibilityState==='visible') void api.readTime(bookId,Math.min(seconds,60)).catch(error=>report(errorText(error)));
+  },[bookId,report]);
 
   const persist=useCallback(()=>{
     window.clearTimeout(timer.current);
-    if (!readyRef.current || !lastChapter.current || !scroller.current) return;
+    if (closingRef.current || !readyRef.current || !lastChapter.current || !scroller.current) return;
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;
-    void api.progress(bookId,lastChapter.current,anchor);
-  },[bookId,capture]);
+    void api.progress(bookId,lastChapter.current,anchor).catch(error=>report(errorText(error)));
+  },[bookId,capture,report]);
+
+  useEffect(()=>api.onBeforeClose(async()=>{
+    closingRef.current=true;
+    window.clearTimeout(timer.current);
+    setAutoScroll(false);
+    window.speechSynthesis?.cancel();
+    try {
+      if(readyRef.current&&lastChapter.current&&scroller.current) {
+        const anchor=nextAnchor.current??capture(scroller.current);
+        await api.progress(bookId,lastChapter.current,anchor);
+      }
+      saveReadingTime();
+    } finally {closingRef.current=false;}
+  }),[bookId,capture,saveReadingTime]);
 
   const open=useCallback(async(id:string,anchor:Anchor=top)=>{
     persist();
@@ -106,9 +121,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
       else {setBusy(false);setProblem('这本书还没有章节。');}
     }).catch(error=>{if(live){setBusy(false);setProblem(errorText(error));}});
     const time=window.setInterval(saveReadingTime,30000);
-    const beforeExit=()=>{if(!nextAnchor.current) persist();saveReadingTime();};
-    window.addEventListener('beforeunload',beforeExit);
-    return ()=>{live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);window.removeEventListener('beforeunload',beforeExit);window.speechSynthesis?.cancel();};
+    const hidden=()=>{if(document.hidden&&!nextAnchor.current)persist();};
+    document.addEventListener('visibilitychange',hidden);
+    return ()=>{live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);document.removeEventListener('visibilitychange',hidden);window.speechSynthesis?.cancel();};
   },[bookId,startId,open,persist,saveReadingTime]);
 
   const webBook=detail?.book.source==='web';
@@ -137,8 +152,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     readyRef.current=true;
     stableAnchor.current=capture(scroller.current);
     setPercent(stableAnchor.current.percent);
-    void api.progress(bookId,chapter.id,stableAnchor.current);
-  },[chapter,layoutChange,bookId,original,shown,capture,applyAnchor]);
+    void api.progress(bookId,chapter.id,stableAnchor.current).catch(error=>report(errorText(error)));
+  },[chapter,layoutChange,bookId,original,shown,capture,applyAnchor,report]);
 
   useEffect(()=>{
     if (!scroller.current || !chapter?.paragraphs) return;
@@ -189,7 +204,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   },[autoScroll,chapter,persist]);
 
   const scroll=()=>{
-    if (!readyRef.current || !scroller.current || nextAnchor.current) return;
+    if (closingRef.current || !readyRef.current || !scroller.current || nextAnchor.current) return;
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;setPercent(anchor.percent);
     window.clearTimeout(timer.current);

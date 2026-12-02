@@ -30,6 +30,7 @@ type BookEdit = Partial<Pick<Book,'title' | 'author' | 'categories' | 'descripti
 type SavedBook = { id: string; added: number; existing: boolean };
 
 interface ReaderApi {
+  onBeforeClose(callback:()=>Promise<void>):()=>void;
   books(): Promise<Book[]>;
   sources():Promise<SourceItem[]>;
   sourceDefinition(id:string):Promise<object>;

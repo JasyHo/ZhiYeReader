@@ -6,6 +6,27 @@ const methods = [
   'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','previewSource',
   'backup','restore','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];
-contextBridge.exposeInMainWorld('readerApi', Object.fromEntries(
-  methods.map(name => [name, (...args) => ipcRenderer.invoke('reader:' + name, ...args)])
-));
+const pendingWrites=new Set();
+const writes=new Set(['progress','readTime','saveStyle','saveWorkspaceTabs','setRead','addMark','deleteMark']);
+let beforeClose;
+ipcRenderer.on('reader:prepare-close',async (_event,request)=>{
+  try {
+    await beforeClose?.();
+    while(pendingWrites.size)await Promise.all([...pendingWrites]);
+    ipcRenderer.send('reader:close-result',request,'');
+  } catch(error) {ipcRenderer.send('reader:close-result',request,String(error?.message||error));}
+});
+contextBridge.exposeInMainWorld('readerApi', {
+  ...Object.fromEntries(methods.map(name=>[name,(...args)=>{
+    const work=ipcRenderer.invoke('reader:'+name,...args);
+    if(writes.has(name)) {
+      pendingWrites.add(work);
+      work.then(()=>pendingWrites.delete(work),()=>pendingWrites.delete(work));
+    }
+    return work;
+  }])),
+  onBeforeClose:callback=>{
+    beforeClose=callback;
+    return ()=>{if(beforeClose===callback)beforeClose=undefined;};
+  }
+});
