@@ -1,0 +1,108 @@
+[
+  {
+    "bookSourceName": "www.diancang.xyz",
+    "bookSourceUrl": "https://www.diancang.xyz/",
+    "bookSourceGroup": "网页生成",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookUrlPattern": "^https://www\\.diancang\\.xyz/",
+    "zhiyeGenerated": {
+      "sampleUrl": "https://www.diancang.xyz/wenxueyishu/hongloumeng/",
+      "mode": "search"
+    },
+    "searchUrl": "https://www.diancang.xyz/e/search/index.php,{\"method\":\"POST\",\"body\":\"tbname=bookname&show=title%2Cwriter&tempid=1&keyboard={{key}}\"}",
+    "ruleSearch": {
+      "bookList": "td.col-md-2 a[href]",
+      "name": "text",
+      "bookUrl": "@href"
+    },
+    "ruleBookInfo": {
+      "name": "h1@text##\\s+作者[：:].*$##",
+      "author": "",
+      "intro": "meta[property=\"og:description\"]@content||meta[name=\"description\"]@content"
+    },
+    "ruleToc": {
+      "chapterList": "li.col-md-6 a[href]:is([href^=\"https://www.diancang.xyz/\"],[href^=\"//www.diancang.xyz/\"],[href]:not([href*=\":\"]):not([href^=\"//\"]):not([href^=\"#\"]))",
+      "chapterName": "text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": "#content@html"
+    }
+  },
+  {
+    "bookSourceName": "hongloumeng.5000yan.com",
+    "bookSourceUrl": "https://hongloumeng.5000yan.com/",
+    "bookSourceGroup": "网页生成",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookUrlPattern": "^https://hongloumeng\\.5000yan\\.com/",
+    "zhiyeGenerated": {
+      "sampleUrl": "https://hongloumeng.5000yan.com/",
+      "mode": "link"
+    },
+    "ruleBookInfo": {
+      "name": "h1@text##\\s+作者[：:].*$##",
+      "author": "",
+      "intro": "meta[property=\"og:description\"]@content||meta[name=\"description\"]@content"
+    },
+    "ruleToc": {
+      "chapterList": "li.novel-chapter a[href]",
+      "chapterName": "text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": "article.reading-content@html"
+    }
+  },
+  {
+    "bookSourceName": "www.gushiwen.cn",
+    "bookSourceUrl": "https://www.gushiwen.cn/",
+    "bookSourceGroup": "网页生成",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookUrlPattern": "^https://www\\.gushiwen\\.cn/",
+    "zhiyeGenerated": {
+      "sampleUrl": "https://www.gushiwen.cn/guwen/book.aspx?id=46653FD803893E4F3F8B9229F3CD9433",
+      "mode": "link"
+    },
+    "ruleBookInfo": {
+      "name": "h1@text##\\s+作者[：:].*$##",
+      "author": "",
+      "intro": "meta[property=\"og:description\"]@content||meta[name=\"description\"]@content"
+    },
+    "ruleToc": {
+      "chapterList": "div.bookcont a[href]",
+      "chapterName": "text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": "div.contson@html"
+    }
+  },
+  {
+    "bookSourceName": "www.guoxuemeng.com",
+    "bookSourceUrl": "https://www.guoxuemeng.com/",
+    "bookSourceGroup": "网页生成",
+    "bookSourceType": 0,
+    "enabled": true,
+    "bookUrlPattern": "^https://www\\.guoxuemeng\\.com/",
+    "zhiyeGenerated": {
+      "sampleUrl": "https://www.guoxuemeng.com/guoxue/hongloumeng/",
+      "mode": "link"
+    },
+    "ruleBookInfo": {
+      "name": "h1@text##\\s+作者[：:].*$##",
+      "author": "",
+      "intro": "meta[property=\"og:description\"]@content||meta[name=\"description\"]@content"
+    },
+    "ruleToc": {
+      "chapterList": "div.gxllist4 a[href]",
+      "chapterName": "text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": "div.lacontent@html"
+    }
+  }
+]
