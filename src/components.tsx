@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, X } from 'lucide-react';
-import { api, sourceLabel, type Book, type Style } from './types';
+import { api, sourceLabel, type Book, type Style, type TocOrder } from './types';
 
 const coverStyles = ['river','slate','fern','umber','plum'];
 const themes = [
@@ -23,6 +23,13 @@ export function Cover({book, large = false}: {book: Book; large?: boolean}) {
     <small>{book.author || sourceLabel[book.source]}</small>
     {src&&<img className="cover-image" src={src} alt="" decoding="async" onError={()=>setImage(undefined)}/>}
   </div>;
+}
+
+export function TocOrderSelect({value,change}: {value:TocOrder;change:(value:TocOrder)=>void}) {
+  return <select aria-label="目录顺序" value={value} onChange={event=>change(event.target.value as TocOrder)}>
+    <option value="asc">正序（最早在前）</option>
+    <option value="desc">倒序（最新在前）</option>
+  </select>;
 }
 
 export function Empty({title, description, action}: {title:string;description:string;action?:ReactNode}) {

@@ -142,7 +142,7 @@ async function run() {
   await page.getByRole('searchbox',{name:'搜索目录'}).fill('信纸');
   assert.equal(await page.locator('.chapter-open').count(),1);
   await page.getByRole('searchbox',{name:'搜索目录'}).fill('');
-  await button('最早在前').click();
+  await page.getByRole('combobox',{name:'目录顺序'}).selectOption('desc');
   assert.match(await page.locator('.chapter-open').first().innerText(),/第二章/u);
   log('TXT 文件选择、预览、元数据、状态、置顶、发现筛选与目录排序');
 
@@ -215,6 +215,11 @@ async function run() {
   await page.locator('.results button').nth(5).click();
   await waitFor(async()=>Math.abs((await selectedParagraph())-5)<=1,'search jump');
   await button('目录',page.getByRole('navigation',{name:'阅读工具'})).click();
+  const order=page.getByRole('combobox',{name:'目录顺序'});
+  assert.equal(await order.inputValue(),'desc');
+  assert.match(await page.locator('.reader-toc button').first().innerText(),/第二章/u);
+  await order.selectOption('asc');
+  assert.match(await page.locator('.reader-toc button').first().innerText(),/第一章/u);
   await page.getByRole('searchbox',{name:'搜索章节'}).fill('信纸');
   await page.locator('.reader-toc button').first().click();
   await visible(page.locator('.reader-article h1').getByText('第二章 信纸'));

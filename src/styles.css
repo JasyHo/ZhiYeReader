@@ -331,6 +331,8 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .swatch-night { background: #202632; color: #e1e5eb; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .scope { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--read-border); }
+.reader-toc-tools { display:grid; gap:8px; }
+.reader-toc-tools select { background:var(--read-control); color:var(--read-ink); }
 .reader-toc,.results { margin-top: 9px; display: grid; }
 .reader-toc button,.results button { border-radius: 6px; background: transparent; text-align: left; padding: 7px 4px; line-height: 1.45; font-size: 13px; }
 .reader-toc button { display: flex; justify-content: space-between; gap: 3px; }

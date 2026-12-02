@@ -15,6 +15,7 @@ export type Style = { font: Font; size: number; line: number; gap: number; inden
 export type Anchor = { paragraph: number; offset: number; percent: number };
 export type Position = Anchor & { chapter_id: string; updated: number };
 export type Book = { id: string; title: string; author: string; categories: string; description: string; has_cover: number; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
+export type TocOrder = 'asc' | 'desc';
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null };
 export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
 export type ReadChapter = { id: string; title: string; paragraphs: string[] | null; state: Chapter['state'] };

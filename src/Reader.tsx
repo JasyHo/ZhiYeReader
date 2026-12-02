@@ -1,12 +1,12 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, Bookmark, ChevronLeft, ChevronRight, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
-import { Dialog, Empty, StyleControls } from './components';
+import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
 import { readAnchor, restoreAnchor } from './position';
-import { api, defaultStyle, errorText, type Anchor, type Detail, type Mark, type Match, type ReadChapter, type Style } from './types';
+import { api, defaultStyle, errorText, type Anchor, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder } from './types';
 
-type Props = {bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; report:(message:string)=>void};
+type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
 const fontFamilies = {
   song:'"Source Han Serif SC","Noto Serif CJK SC",SimSun,"宋体",serif',
@@ -15,7 +15,7 @@ const fontFamilies = {
   system:'system-ui,"Microsoft YaHei",sans-serif'
 };
 
-export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Props) {
+export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOrder,changeTocOrder}:Props) {
   const [detail,setDetail]=useState<Detail>();
   const [chapter,setChapter]=useState<ReadChapter>();
   const [active,setActive]=useState('');
@@ -297,6 +297,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
   };
 
   const rows=detail?.chapters ?? [];
+  const tocRows=panel==='toc'?rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)):[];
+  if(tocOrder==='desc')tocRows.reverse();
   const index=rows.findIndex(item=>item.id===active);
   const css={
     '--reading-font':fontFamilies[style.font], '--reading-size':style.size+'px',
@@ -337,8 +339,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
         <div className="panel-head"><h2>{panel==='style'?'阅读设置':panel==='toc'?'章节目录':panel==='find'?'书内搜索':'书签和笔记'}</h2><button className="icon" aria-label="关闭侧栏" onClick={()=>setPanel(null)}><X size={18}/></button></div>
         {panel==='style'&&<><label className="check scope"><input type="checkbox" checked={own} onChange={()=>void switchScope()}/>仅对这本书生效</label><StyleControls value={style} change={changeStyle} reset={()=>changeStyle(defaultStyle)}/></>}
         {panel==='toc'&&<>
-          <input type="search" placeholder="搜索章节" aria-label="搜索章节" value={tocQuery} onChange={event=>setTocQuery(event.target.value)}/>
-          <div className="reader-toc">{rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)).map(item=>
+          <div className="reader-toc-tools">
+            <input type="search" placeholder="搜索章节" aria-label="搜索章节" value={tocQuery} onChange={event=>setTocQuery(event.target.value)}/>
+            <TocOrderSelect value={tocOrder} change={changeTocOrder}/>
+          </div>
+          <div className="reader-toc">{tocRows.map(item=>
             <button key={item.id} className={item.id===active?'selected':''} onClick={()=>{setPanel(null);void open(item.id);}}>
               <span>{displayChinese(item.title,style.script)}</span><small>{item.read_at?'已读':item.state==='ready'?'离线':''}</small>
             </button>)}</div></>}

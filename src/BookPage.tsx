@@ -1,14 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw, Trash2} from 'lucide-react';
-import {Cover,Dialog,formatSize} from './components';
+import {Cover,Dialog,TocOrderSelect,formatSize} from './components';
 import {BookCollections} from './Collections';
-import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail} from './types';
+import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail,type TocOrder} from './types';
 
-export function BookPage({id,back,deleted,read,report,collections,collectionsChanged}:{id:string;back:()=>void;deleted:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
+export function BookPage({id,back,deleted,read,report,collections,collectionsChanged,tocOrder,changeTocOrder}:{tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;id:string;back:()=>void;deleted:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
   const [detail,setDetail]=useState<Detail>();
   const [error,setError]=useState('');
   const [query,setQuery]=useState('');
-  const [reverse,setReverse]=useState(false);
   const [readFilter,setReadFilter]=useState<'all'|'read'|'unread'>('all');
   const [page,setPage]=useState(1);
   const [edit,setEdit]=useState(false);
@@ -59,7 +58,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
   if(!detail) return <section className="content"><button className="plain" onClick={back}><ArrowLeft size={17}/>返回书架</button><p role={error?'alert':'status'}>{error||'正在打开作品…'}</p></section>;
   const {book,chapters,editions}=detail;
   const list=chapters.filter(row=>row.title.includes(query.trim())&&(readFilter==='all'||Boolean(row.read_at)===(readFilter==='read')));
-  if(reverse)list.reverse();
+  if(tocOrder==='desc')list.reverse();
   const chapterText=(row:Chapter)=>row.state==='ready'?'已离线':row.state==='failed'?'待重试':'在线';
   const next=chapters.find(row=>!row.read_at);
 
@@ -106,7 +105,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
       <select aria-label="章节阅读状态" value={readFilter} onChange={event=>{setReadFilter(event.target.value as typeof readFilter);setPage(1);}}>
         <option value="all">全部章节</option><option value="unread">未读章节</option><option value="read">已读章节</option>
       </select>
-      <button className="secondary" onClick={()=>{setReverse(!reverse);setPage(1);}}>{reverse?'最新在前':'最早在前'}</button></div></div>
+      <TocOrderSelect value={tocOrder} change={order=>{changeTocOrder(order);setPage(1);}}/></div></div>
       {!list.length&&<p className="muted">没有匹配的章节。</p>}
       <div className="chapter-list">{list.slice(0,page*70).map(row=><div key={row.id}>
         <button className="chapter-open" onClick={()=>read(row.id)}><span>{row.title}</span><small className={row.state==='ready'?'ready':'muted'}>{chapterText(row)}{row.read_at?' · 已读':''}</small></button>

@@ -173,6 +173,11 @@ export function App() {
   const [ready,setReady]=useState(false);
   const [page,setPage]=useState<Page>('shelf');
   const [detail,setDetail]=useState<string|null>(null);
+  const [tocOrder,setTocOrder]=useState<'asc'|'desc'>(()=>localStorage.getItem('toc-order')==='desc'?'desc':'asc');
+  function changeTocOrder(order:'asc'|'desc') {
+    setTocOrder(order);
+    localStorage.setItem('toc-order',order);
+  }
   const [reading,setReading]=useState<{bookId:string;chapterId?:string}|null>(null);
   const [tabIds,setTabIds]=useState<string[]>([]);
   const [collections,setCollections]=useState<Collection[]>([]);
@@ -247,7 +252,7 @@ export function App() {
   const opened=tabIds.map(id=>({id,title:books.find(book=>book.id===id)?.title??'正在打开的图书'}));
 
   if (reading) return <>
-    <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report}
+    <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
       tabs={opened} selectTab={openReading} closeTab={closeTab} exit={()=>{setReading(null);reload();}}/>
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
   </>;
@@ -272,7 +277,7 @@ export function App() {
       <ReadingTabs tabs={opened} select={openReading} close={closeTab}/>
       </div>
       <div className="screen" key={detail??page}>
-      {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report}
+      {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
         deleted={()=>{setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();}}
         read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections}/>:
       page==='shelf'?<section className="content shelf-page">
