@@ -53,10 +53,21 @@ function normalize(definition) {
   return raw;
 }
 
+function scriptFields(source) {
+  const scripts=[
+    ['搜索地址',source.searchUrl],['搜索列表',source.ruleSearch?.bookList],['搜索书名',source.ruleSearch?.name],
+    ['搜索作品链接',source.ruleSearch?.bookUrl],['详情初始化',source.ruleBookInfo?.init],['目录链接',source.ruleBookInfo?.tocUrl],
+    ['章节列表',source.ruleToc?.chapterList],['章节名',source.ruleToc?.chapterName],['章节链接',source.ruleToc?.chapterUrl],
+    ['目录分页',source.ruleToc?.nextTocUrl],['正文',source.ruleContent?.content],['正文分页',source.ruleContent?.nextContentUrl]
+  ].filter(([,rule])=>typeof rule==='string'&&javascript.test(rule)).map(([label])=>label);
+  if(source.ruleContent?.webJs)scripts.push('正文网页脚本');
+  return scripts;
+}
+
 function usesZhenhunAdapter(source) {
   const url=sourceUrl(source.bookSourceUrl);
   return ['www.zhenhunxiaoshuo.com','zhenhunxiaoshuo.com'].includes(url.hostname)&&
-    url.pathname==='/chaxun.html'&&javascript.test(String(source.searchUrl??''));
+    url.pathname==='/chaxun.html'&&scriptFields(source).length>0;
 }
 
 function usableSource(source) {
@@ -79,13 +90,7 @@ function compatibility(definition) {
   }
   if(!source.ruleToc?.chapterList||!source.ruleToc?.chapterName||!source.ruleToc?.chapterUrl)return '缺少章节目录规则。';
   if(!source.ruleContent?.content)return '缺少正文规则。';
-  const scripts=[
-    ['搜索地址',source.searchUrl],['搜索列表',source.ruleSearch?.bookList],['搜索书名',source.ruleSearch?.name],
-    ['搜索作品链接',source.ruleSearch?.bookUrl],['详情初始化',source.ruleBookInfo?.init],['目录链接',source.ruleBookInfo?.tocUrl],
-    ['章节列表',source.ruleToc.chapterList],['章节名',source.ruleToc.chapterName],['章节链接',source.ruleToc.chapterUrl],
-    ['目录分页',source.ruleToc.nextTocUrl],['正文',source.ruleContent.content],['正文分页',source.ruleContent.nextContentUrl]
-  ].filter(([,rule])=>typeof rule==='string'&&javascript.test(rule)).map(([label])=>label);
-  if(source.ruleContent.webJs)scripts.push('正文网页脚本');
+  const scripts=scriptFields(source);
   if(scripts.length)return scripts.join('、')+'依赖「阅读」的 JavaScript 规则，纸页暂不支持。';
   if(/["']?webView["']?\s*:\s*true/iu.test(source.searchUrl))return '搜索需要 WebView。';
   return '';
@@ -402,7 +407,7 @@ class SourceRegistry {
         } else {
           const entry={id:randomUUID(),definition:source,enabled:!warning&&!keepDisabled&&source.enabled!==false};
           known.set(key,entry.id);custom.push(entry);report.added++;
-          if (keepDisabled && !warning && source.enabled !== false) report.disabled++;
+          if(!warning&&!entry.enabled)report.disabled++;
         }
         if(warning)report.limited++;
       } catch(error) {report.errors.push('第 '+(index+1)+' 项：'+message(error));}

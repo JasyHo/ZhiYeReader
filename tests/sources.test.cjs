@@ -113,6 +113,7 @@ test('镇魂旧书源保留原始脚本，改用分类及作者作品集搜索�
   const imported=registry.import(original);
   const source=imported.items.find(item=>item.name===original.bookSourceName);
   assert.equal(source.enabled,false);
+  assert.equal(imported.disabled,1);
   assert.equal(source.adapted,true);
   assert.equal(registry.definition(source.id).searchUrl,original.searchUrl);
   assert.equal((await registry.test(source.id,'破云')).ok,true);
@@ -129,11 +130,16 @@ test('镇魂旧书源保留原始脚本，改用分类及作者作品集搜索�
   const sent=requests.length;
   assert.deepEqual((await queue.open(first)).paragraphs,['离线测试正文。']);
   assert.equal(requests.length,sent);
+  const changed=registry.import({...original,searchUrl:'/chaxun.html',
+    ruleSearch:{bookList:'@js:throw new Error("脚本不得执行")'}},source.id);
+  assert.equal(changed.items.find(item=>item.id===source.id).adapted,true);
+  assert.equal((await registry.test(source.id,'破云')).ok,true);
+  const beforeUnknown=requests.length;
   const unknown=registry.import({...original,bookSourceUrl:'https://example.com/chaxun.html',
     ruleSearch:{bookList:'list',name:'text',bookUrl:'@href'},ruleToc:{chapterList:'a',chapterName:'text',chapterUrl:'@href'},
     ruleContent:{content:'article@text'}}).items.at(-1);
   const status=await registry.test(unknown.id,'破云');
   assert.equal(status.stages[0].stage,'规则兼容性');
   assert.match(status.stages[0].detail,/搜索地址.*JavaScript/u);
-  assert.equal(requests.length,sent);
+  assert.equal(requests.length,beforeUnknown);
 });
