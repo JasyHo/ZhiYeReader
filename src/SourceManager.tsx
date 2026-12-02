@@ -78,7 +78,13 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
   }
   async function toggle(item:SourceItem,enabled:boolean) {
     setBusy(true);setProblem('');
-    try {setSources(await api.sourceEnabled(item.id,enabled));}
+    try {
+      const updated=await api.sourceEnabled(item.id,enabled);
+      setSources(updated);
+      const current=updated.find(source=>source.id===item.id);
+      if(testing?.id===item.id&&current)setTesting(current);
+      report((enabled?'已启用 ':'已停用 ')+item.name);
+    }
     catch(error){setProblem(errorText(error));}
     finally {setBusy(false);}
   }
@@ -174,6 +180,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
             onChange={event=>select(item.id,event.target.checked)}/>
           <div><h2>{item.name}</h2><p className="muted break">{item.url}{item.group?' · '+item.group:''}</p>
           {!item.searchable&&<p className="muted">支持目录链接和正文解析</p>}
+          {item.adapted&&<p className="muted">使用纸页适配规则</p>}
           {item.warning&&<p className="source-warning">{item.warning}</p>}
           {item.checked&&<p className="muted">{item.checked.ok?(item.searchable?'搜索、目录、正文已通过':'目录、正文已通过'):'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
           </div>
@@ -223,7 +230,9 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
       </form>
       {problem&&<p className="error" role="alert">{problem}</p>}
       {test&&<div className="source-test-status" role="status"><h3>{test.ok?'完整测试通过':'测试未通过'}</h3>
-        {test.title&&<p>{test.title}</p>}<ol>{test.stages.map(item=><li key={item.stage}>{item.stage} · {item.ok?'通过':'失败'} · {item.detail}</li>)}</ol></div>}
+        {test.title&&<p>{test.title}</p>}<ol>{test.stages.map(item=><li key={item.stage}>{item.stage} · {item.ok?'通过':'失败'} · {item.detail}</li>)}</ol>
+        {test.ok&&!testing.enabled&&<button className="secondary" type="button" disabled={busy} onClick={()=>void toggle(testing,true)}>启用此书源</button>}
+      </div>}
     </Dialog>}
   </section>;
 }

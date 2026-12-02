@@ -78,3 +78,62 @@ test('搜索请求转义关键词，并支持 GBK 与传统页号变量',()=>{
   assert.throws(()=>requestSpec('file:///c:/secret','https://example.org'),/http/u);
   assert.throws(()=>requestSpec('/q,{"webView":true}','https://example.org'),/WebView/u);
 });
+
+
+test('镇魂旧书源保留原始脚本，改用分类及作者作品集搜索并缓存正文',async t=>{
+  const db=new Library(':memory:');
+  t.after(()=>db.close());
+  const address='https://www.zhenhunxiaoshuo.com';
+  const original={bookSourceName:'镇魂小说（优++）',bookSourceUrl:address+'/chaxun.html',
+    searchUrl:'@js:throw new Error("脚本不得执行")',enabled:false};
+  const requests=[];
+  const fetcher=async value=>{
+    const url=new URL(value);
+    requests.push(url);
+    assert.equal(url.origin,address);
+    let html,mime='text/html';
+    if(url.pathname.startsWith('/wp-json/')) {
+      mime='application/json';
+      html=JSON.stringify(url.searchParams.get('search')==='破云'?[{name:'破云',link:address+'/poyun/'}]:[]);
+    } else if(url.pathname==='/poyun/') {
+      html='<h1 class="focusbox-title">破云</h1><div class="focusbox-text"><p>测试简介</p></div>'+
+        '<div class="excerpts"><article><a title="作品简介" href="/summary.html">简介</a></article>'+
+        '<article><a title="第一章" href="/1.html">第一章</a></article></div>';
+    } else if(url.pathname==='/1.html') {
+      html='<article class="article-content"><p>离线测试正文。</p></article>';
+    } else if(decodeURIComponent(url.pathname)==='/淮上/') {
+      html='<h1 class="article-title">淮上作品集</h1><article class="article-content"><table><tr><td>'+
+        '<a href="/poyun/">破云</a><a href="https://example.com/">其他站</a></td></tr></table></article>';
+    } else {
+      throw new Error('书源返回 HTTP 404。');
+    }
+    return {url:url.href,html,mime};
+  };
+  const registry=new SourceRegistry(db,fetcher);
+  const imported=registry.import(original);
+  const source=imported.items.find(item=>item.name===original.bookSourceName);
+  assert.equal(source.enabled,false);
+  assert.equal(source.adapted,true);
+  assert.equal(registry.definition(source.id).searchUrl,original.searchUrl);
+  assert.equal((await registry.test(source.id,'破云')).ok,true);
+  registry.toggle(source.id,true);
+  const [result]=await registry.search('淮上',1,source.id);
+  assert.deepEqual(result.books.map(book=>[book.title,book.author]),[['破云','淮上']]);
+  const catalog=await registry.catalog(result.books[0]);
+  assert.equal(catalog.description,'测试简介');
+  assert.equal(catalog.chapters[0].url,address+'/1.html');
+  const {id}=db.add(catalog);
+  const queue=new Downloads(db,fetcher,0,item=>registry.chapter(item));
+  const first=db.detail(id).chapters[0].id;
+  await queue.open(first);
+  const sent=requests.length;
+  assert.deepEqual((await queue.open(first)).paragraphs,['离线测试正文。']);
+  assert.equal(requests.length,sent);
+  const unknown=registry.import({...original,bookSourceUrl:'https://example.com/chaxun.html',
+    ruleSearch:{bookList:'list',name:'text',bookUrl:'@href'},ruleToc:{chapterList:'a',chapterName:'text',chapterUrl:'@href'},
+    ruleContent:{content:'article@text'}}).items.at(-1);
+  const status=await registry.test(unknown.id,'破云');
+  assert.equal(status.stages[0].stage,'规则兼容性');
+  assert.match(status.stages[0].detail,/搜索地址.*JavaScript/u);
+  assert.equal(requests.length,sent);
+});

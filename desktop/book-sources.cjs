@@ -52,7 +52,25 @@ function normalize(definition) {
   return raw;
 }
 
-function compatibility(source) {
+function usesZhenhunAdapter(source) {
+  const url=sourceUrl(source.bookSourceUrl);
+  return ['www.zhenhunxiaoshuo.com','zhenhunxiaoshuo.com'].includes(url.hostname)&&
+    url.pathname==='/chaxun.html'&&javascript.test(String(source.searchUrl??''));
+}
+
+function usableSource(source) {
+  if(!usesZhenhunAdapter(source))return source;
+  return {...source,bookSourceUrl:'https://www.zhenhunxiaoshuo.com/',
+    searchUrl:'/wp-json/wp/v2/categories?search={{key}}&page={{page}}&per_page=20&_fields=name,link,description',
+    ruleSearch:{bookList:'$[*]',name:'name',bookUrl:'link',intro:'description'},
+    ruleBookInfo:{name:'.focusbox-title@text',author:'title@text##^[^_]+_([^_]+?)(?:小说作品|_).*##$1',intro:'.focusbox-text p@text'},
+    ruleToc:{chapterList:'.excerpts article a[title][href]:not([title$="简介"])',chapterName:'text',chapterUrl:'@href'},
+    ruleContent:{content:'article.article-content@html'}
+  };
+}
+
+function compatibility(definition) {
+  const source=usableSource(definition);
   if(Number(source.bookSourceType??0)!==0)return '当前支持文字小说书源。';
   if (!catalogOnly(source)) {
     if(typeof source.searchUrl!=='string'||!source.searchUrl.trim())return '缺少在线搜索地址 searchUrl。';
@@ -60,10 +78,14 @@ function compatibility(source) {
   }
   if(!source.ruleToc?.chapterList||!source.ruleToc?.chapterName||!source.ruleToc?.chapterUrl)return '缺少章节目录规则。';
   if(!source.ruleContent?.content)return '缺少正文规则。';
-  const rules=[source.searchUrl,source.ruleSearch?.bookList,source.ruleSearch?.name,source.ruleSearch?.bookUrl,
-    source.ruleBookInfo?.init,source.ruleBookInfo?.tocUrl,source.ruleToc.chapterList,source.ruleToc.chapterName,
-    source.ruleToc.chapterUrl,source.ruleToc.nextTocUrl,source.ruleContent.content,source.ruleContent.nextContentUrl];
-  if(rules.some(rule=>typeof rule==='string'&&javascript.test(rule))||source.ruleContent.webJs) return '核心规则依赖 JavaScript。';
+  const scripts=[
+    ['搜索地址',source.searchUrl],['搜索列表',source.ruleSearch?.bookList],['搜索书名',source.ruleSearch?.name],
+    ['搜索作品链接',source.ruleSearch?.bookUrl],['详情初始化',source.ruleBookInfo?.init],['目录链接',source.ruleBookInfo?.tocUrl],
+    ['章节列表',source.ruleToc.chapterList],['章节名',source.ruleToc.chapterName],['章节链接',source.ruleToc.chapterUrl],
+    ['目录分页',source.ruleToc.nextTocUrl],['正文',source.ruleContent.content],['正文分页',source.ruleContent.nextContentUrl]
+  ].filter(([,rule])=>typeof rule==='string'&&javascript.test(rule)).map(([label])=>label);
+  if(source.ruleContent.webJs)scripts.push('正文网页脚本');
+  if(scripts.length)return scripts.join('、')+'依赖「阅读」的 JavaScript 规则，纸页暂不支持。';
   if(/["']?webView["']?\s*:\s*true/iu.test(source.searchUrl))return '搜索需要 WebView。';
   return '';
 }
@@ -187,10 +209,10 @@ async function parsePage(spec,fetchPage,parse) {
 }
 
 async function searchSource(entry,key,page,fetchPage) {
-  const {definition}=entry;
+  const definition=usableSource(entry.definition);
   const spec=requestSpec(definition.searchUrl,definition.bookSourceUrl,key,page);
   const rule=definition.ruleSearch;
-  return parsePage(spec,fetchPage,(root,base)=>{
+  const books=await parsePage(spec,fetchPage,(root,base)=>{
     const unique=new Set();
     const results=[];
     for(const item of rows(root,rule.bookList)) {
@@ -206,11 +228,27 @@ async function searchSource(entry,key,page,fetchPage) {
     }
     return results;
   });
+  if(books.length||page!==1||!usesZhenhunAdapter(entry.definition))return books;
+  const authorPage=new URL('/'+encodeURIComponent(key)+'/',definition.bookSourceUrl);
+  try {
+    return await parsePage(requestSpec(authorPage.href,definition.bookSourceUrl),fetchPage,(root,base)=>{
+      if(comparable(field(root,'.article-title@text'))!==comparable(key+'作品集'))return [];
+      return rows(root,'.article-content table a[href]').slice(0,40).flatMap(item=>{
+        const title=field(item,'text');
+        const link=linkSpecs(item,'@href',base)[0];
+        return title&&link&&new URL(link.url).origin===authorPage.origin?
+          [{title,author:key,kind:'',lastChapter:'',url:link.url,sourceId:entry.id,sourceName:definition.bookSourceName}]:[];
+      });
+    });
+  } catch(error) {
+    if(error.message==='书源返回 HTTP 404。')return [];
+    throw error;
+  }
 }
 
 async function sourceCatalog(entry,result,fetchPage) {
   if(entry.id===DEFAULT_ID)return {...await getCatalog(result.url,fetchPage),sourceId:entry.id};
-  const raw=entry.definition;
+  const raw=usableSource(entry.definition);
   const infoRule=raw.ruleBookInfo??{};
   const tocRule=raw.ruleToc;
   const request=requestSpec(result.request??result.url,raw.bookSourceUrl);
@@ -263,14 +301,15 @@ async function sourceCatalog(entry,result,fetchPage) {
 
 async function sourceChapter(entry,value,fetchPage,nextChapter) {
   if(entry.id===DEFAULT_ID)return fetchChapter(value,fetchPage);
-  const rule=entry.definition.ruleContent;
+  const definition=usableSource(entry.definition);
+  const rule=definition.ruleContent;
   const seen=new Set(), output=[];
   let current=value;
   let generic=false;
   while(current&&current!==nextChapter&&!seen.has(current)) {
     if(seen.size>=20)throw new Error('本章分页超过 20 页。');
     seen.add(current);
-    const page=await parsePage(requestSpec(current,entry.definition.bookSourceUrl),fetchPage,(root,base)=>{
+    const page=await parsePage(requestSpec(current,definition.bookSourceUrl),fetchPage,(root,base)=>{
       let content=paragraphs(root,rule.content,rule.replaceRegex);
       if (root?.nodeType===9 && content.length===1) {
         const only=comparable(content[0]);
@@ -308,7 +347,7 @@ class SourceRegistry {
     const checks=this.library.getSetting('source-tests',{});
     return this.entries().map(item=>({id:item.id,name:item.definition.bookSourceName,url:item.definition.bookSourceUrl,
       group:item.definition.bookSourceGroup??'',builtin:Boolean(item.builtin),enabled:item.enabled,
-      warning:compatibility(item.definition),searchable:!catalogOnly(item.definition),checked:checks[item.id]??null}));
+      warning:compatibility(item.definition),adapted:usesZhenhunAdapter(item.definition),searchable:!catalogOnly(item.definition),checked:checks[item.id]??null}));
   }
 
   one(id,requireEnabled=false) {
@@ -432,10 +471,11 @@ class SourceRegistry {
     if(!keyword&&!onlyCatalog)throw new Error('请输入该书源中已知的书名或作者。');
     const stages=[];
     let title='';
-    let stage=onlyCatalog?'目录':'搜索';
+    let stage='规则兼容性';
     try {
       const warning=compatibility(entry.definition);
       if(warning)throw new Error(warning);
+      stage=onlyCatalog?'目录':'搜索';
       let candidate = { url: entry.definition.zhiyeGenerated?.sampleUrl };
       if (!onlyCatalog) {
         const results = await searchSource(entry, keyword, 1, this.fetchPage);
@@ -459,7 +499,10 @@ class SourceRegistry {
     } catch(error) {stages.push({stage,ok:false,detail:message(error)});}
     const report={when:Date.now(),title,stages,ok:stages.length===(onlyCatalog?2:3)&&stages.every(item=>item.ok)};
     const tests=this.library.getSetting('source-tests',{});
-    this.library.putSetting('source-tests',{...tests,[id]:report});
+    const current=this.entries().find(item=>item.id===id);
+    if(current&&JSON.stringify(current.definition)===JSON.stringify(entry.definition)) {
+      this.library.putSetting('source-tests',{...tests,[id]:report});
+    }
     return report;
   }
 

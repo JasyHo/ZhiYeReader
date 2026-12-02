@@ -142,6 +142,7 @@ async function run() {
   assert.equal(exported.find(item=>item.bookSourceName==='速读谷').enabled,false);
   console.log('PASS 添加、文件导入、去重、编辑、启停、原格式导出');
 
+  await disableSource('海湾 CSS');
   await buttons('测试 海湾 CSS').click();
   let testing=modal('测试 海湾 CSS');
   await testing.getByRole('searchbox',{name:'测试书名或作者'}).fill('海边');
@@ -149,6 +150,8 @@ async function run() {
   await shown(testing.getByRole('heading',{name:'完整测试通过'}));
   await shown(testing.getByText('目录 · 通过 · 2 章',{exact:true}));
   await shown(testing.getByText('正文 · 通过 · 3 段',{exact:true}));
+  await buttons('启用此书源',testing).click();
+  await shown(page.getByText('已启用 海湾 CSS',{exact:true}));
   await buttons('关闭',testing).click();
   await buttons('测试 失败示例').click();
   testing=modal('测试 失败示例');
