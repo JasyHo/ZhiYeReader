@@ -183,6 +183,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
           {item.adapted&&<p className="muted">使用纸页适配规则</p>}
           {item.scripted&&!item.warning&&<p className="muted">包含 JavaScript 规则</p>}
           {item.warning&&<p className="source-warning">{item.warning}</p>}
+          {item.health&&<p className={item.health.consecutiveFailures>=3?'source-warning':'muted'}>搜索成功 {item.health.successes} / {item.health.attempts} · 平均 {(item.health.averageMs/1000).toFixed(1)} 秒{item.health.consecutiveFailures?' · 连续失败 '+item.health.consecutiveFailures+' 次':''}{item.health.lastSuccess?' · 最近成功 '+new Date(item.health.lastSuccess).toLocaleString('zh-CN'):''}</p>}
           {item.checked&&<p className="muted">{item.checked.ok?(item.searchable?'搜索、目录、正文已通过':'目录、正文已通过'):'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
           </div>
         </div>

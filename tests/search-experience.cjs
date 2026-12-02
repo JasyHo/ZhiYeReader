@@ -43,6 +43,7 @@ async function run() {
   await page.getByRole('button',{name:'清空搜索历史',exact:true}).click();
   assert.equal(await page.evaluate(()=>localStorage.getItem('online-search-history')),'[]');
   await mkdir(join(root,'test-results'),{recursive:true});await page.screenshot({path:join(root,'test-results','search160-ranking-groups.png')});
+  await nav('书源管理').click();await shown(page.getByText(/搜索成功 1 \/ 1/u).first());
   assert.deepEqual(errors,[]);
   console.log('PASS 相关性逐步重排、同书多源选择、模糊结果保留、返回保留查询与滚动、搜索历史清空');
 }

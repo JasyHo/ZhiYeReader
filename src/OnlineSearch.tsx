@@ -154,7 +154,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
         <progress aria-label="书源搜索进度" max={Math.max(1,result.length)} value={completed}/>
       </div>
       {!!result.length&&<details className="search-source-progress"><summary>查看各书源进度</summary><ul>
-        {result.map(item=><li key={item.id}><span>{item.name}</span><small>{item.state==='queued'?'等待中':item.state==='searching'?'搜索中':item.state==='failed'?'失败':item.state==='stopped'?'已停止':item.books.length+' 条结果'}{item.elapsedMs!==undefined?' · '+(item.elapsedMs/1000).toFixed(1)+' 秒':''}</small></li>)}
+        {result.map(item=><li key={item.id}><span>{item.name}{(item.health?.consecutiveFailures??0)>=3&&' · 近期反复失败'}</span><small>{item.state==='queued'?'等待中':item.state==='searching'?'搜索中':item.state==='failed'?'失败':item.state==='stopped'?'已停止':item.books.length+' 条结果'}{item.elapsedMs!==undefined?' · '+(item.elapsedMs/1000).toFixed(1)+' 秒':''}</small></li>)}
       </ul></details>}
       <div className="section-head"><h2>「{searched.keyword.trim()}」{count} 条结果</h2>
         <div className="actions"><button className="secondary" disabled={busy||Boolean(opening)||searched.page<=1} onClick={()=>void search(searched.page-1,searched.keyword,searched.source)}>上一页</button>

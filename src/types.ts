@@ -1,9 +1,10 @@
 import type { ReadingScript } from '../shared/chinese.mjs';
 
 export type SourceTest = {when:number;title:string;ok:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
-export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;scripted:boolean;warning:string;checked:SourceTest|null};
+export type SourceHealth={attempts:number;successes:number;consecutiveFailures:number;averageMs:number;lastAttempt:number;lastSuccess:number|null};
+export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;scripted:boolean;warning:string;checked:SourceTest|null;health:SourceHealth|null};
 export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;description?:string;coverUrl?:string;url:string;request?:string;sourceId:string;sourceName:string};
-export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[];state?:'queued'|'searching'|'done'|'failed'|'stopped';elapsedMs?:number};
+export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[];state?:'queued'|'searching'|'done'|'failed'|'stopped';elapsedMs?:number;health?:SourceHealth};
 export type OnlineSearchUpdate = {requestId:string}&({type:'start';sources:SearchSourceResult[]}|{type:'source';result:SearchSourceResult}|{type:'done';cancelled:boolean});
 export type WebSearchResult = {title:string;snippet:string;url:string;host:string};
 export type SourceChange = {changed:number;blocked:number;items:SourceItem[]};

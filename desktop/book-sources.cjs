@@ -6,6 +6,7 @@ const { pageContext,rows,field,paragraphs,templateValues }=require('./source-rul
 const {javascript,bindingExpression,scriptNeeded,scriptRestriction,withScript}=require('./legado-script.cjs');
 const { coverAddress,descriptionText }=require('./book-metadata.cjs');
 const { wordCount,updateTime,chapterMetadata }=require('./chapter-metadata.cjs');
+const {updatedHealth,healthPriority}=require('./source-health.cjs');
 
 const { inspectWebsite } = require('./website-source.cjs');
 const { decodeSources, sourceList, readSourceLink, SOURCE_BATCH_LIMIT } = require('./source-link.cjs');
@@ -390,7 +391,8 @@ class SourceRegistry {
     const checks=this.library.getSetting('source-tests',{});
     return this.entries().map(item=>({id:item.id,name:item.definition.bookSourceName,url:item.definition.bookSourceUrl,
       group:item.definition.bookSourceGroup??'',builtin:Boolean(item.builtin),enabled:item.enabled,
-      warning:compatibility(item.definition),adapted:usesZhenhunAdapter(item.definition),scripted:scriptNeeded(usableSource(item.definition)),searchable:!catalogOnly(item.definition),checked:checks[item.id]??null}));
+      warning:compatibility(item.definition),adapted:usesZhenhunAdapter(item.definition),scripted:scriptNeeded(usableSource(item.definition)),searchable:!catalogOnly(item.definition),checked:checks[item.id]??null,
+      health:this.library.getSetting('source-health:'+item.id,null)}));
   }
 
   one(id,requireEnabled=false) {
@@ -495,6 +497,8 @@ class SourceRegistry {
     if(options.ids) {const wanted=new Set(options.ids);entries=entries.filter(entry=>wanted.has(entry.id));}
     if(!entries.length)throw new Error('请先启用至少一个可以搜索的书源。');
     if (id && catalogOnly(entries[0].definition)) throw new Error('这个书源只能通过目录链接使用。');
+    const priorities=new Map(entries.map(entry=>[entry.id,healthPriority(this.library.getSetting('source-health:'+entry.id,null))]));
+    entries.sort((a,b)=>priorities.get(b.id)-priorities.get(a.id));
     options.onStart?.(entries.map(entry=>({id:entry.id,name:entry.definition.bookSourceName,books:[],error:'',state:'queued'})));
     const result=new Array(entries.length);
     let cursor=0;
@@ -520,7 +524,13 @@ class SourceRegistry {
           if(options.signal?.aborted)break;
           result[index]={...base,books:[],error:message(error),state:'failed',elapsedMs:Date.now()-started};
         }
-        if(!options.signal?.aborted)options.onResult?.(result[index]);
+        if(!options.signal?.aborted) {
+          const key='source-health:'+entry.id;
+          const health=updatedHealth(this.library.getSetting(key,null),result[index].state==='done',result[index].elapsedMs);
+          this.library.putSetting(key,health);
+          result[index].health=health;
+          options.onResult?.(result[index]);
+        }
       }
     }));
     return result.filter(Boolean);
