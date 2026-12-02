@@ -134,6 +134,9 @@ function handlers() {
       return saveFile('纸页-阅读书源.json','json',JSON.stringify(entries,null,2));
     },
     sourceEnabled: (id,enabled) => sourceRegistry.toggle(id,enabled),
+    setSourcesEnabled: (ids,enabled) => sourceRegistry.setEnabled(ids,enabled),
+    deleteSources: ids => sourceRegistry.remove(ids),
+    restoreBuiltinSource: () => sourceRegistry.restoreBuiltin(),
     testSource: (id,key) => sourceRegistry.test(id,key),
     searchOnline: (keyword,page,id) => sourceRegistry.search(keyword,page,id),
     previewSource: async result => preview(await sourceRegistry.catalog(result)),

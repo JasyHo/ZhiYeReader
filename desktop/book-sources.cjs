@@ -300,7 +300,8 @@ class SourceRegistry {
   entries() {
     const custom=this.library.getSetting('book-sources',[]);
     const enabled=this.library.getSetting('builtin-source-enabled',true);
-    return [{id:DEFAULT_ID,definition:DEFAULT_SOURCE,enabled,builtin:true},...custom];
+    const builtin=this.library.getSetting('builtin-source-removed',false)?[]:[{id:DEFAULT_ID,definition:DEFAULT_SOURCE,enabled,builtin:true}];
+    return [...builtin,...custom];
   }
 
   summary() {
@@ -359,9 +360,43 @@ class SourceRegistry {
     const entry=this.one(id);
     const warning=compatibility(entry.definition);
     if(enabled&&warning)throw new Error(warning);
-    if(entry.builtin)this.library.putSetting('builtin-source-enabled',Boolean(enabled));
-    else this.library.putSetting('book-sources',this.entries().filter(item=>!item.builtin)
-      .map(item=>item.id===id?{...item,enabled:Boolean(enabled)}:item));
+    return this.setEnabled([id],enabled).items;
+  }
+
+  setEnabled(ids,enabled) {
+    const selected=new Set(Array.isArray(ids)?ids:[]);
+    const entries=this.entries();
+    const blocked=entries.filter(item=>selected.has(item.id)&&enabled&&compatibility(item.definition));
+    for(const item of blocked)selected.delete(item.id);
+    const changed=entries.filter(item=>selected.has(item.id)&&item.enabled!==Boolean(enabled));
+    const changes=new Set(changed.map(item=>item.id));
+    this.library.transaction(()=>{
+      if(changes.has(DEFAULT_ID))this.library.putSetting('builtin-source-enabled',Boolean(enabled));
+      if(changes.size-(changes.has(DEFAULT_ID)?1:0)>0)this.library.putSetting('book-sources',entries.filter(item=>!item.builtin)
+        .map(item=>changes.has(item.id)?{...item,enabled:Boolean(enabled)}:item));
+    });
+    return {changed:changed.length,blocked:blocked.length,items:this.summary()};
+  }
+
+  remove(ids) {
+    const selected=new Set(Array.isArray(ids)?ids:[]);
+    const entries=this.entries();
+    const removed=entries.filter(item=>selected.has(item.id));
+    this.library.transaction(()=>{
+      if(removed.some(item=>item.builtin))this.library.putSetting('builtin-source-removed',true);
+      this.library.putSetting('book-sources',entries.filter(item=>!item.builtin&&!selected.has(item.id)));
+      const tests=this.library.getSetting('source-tests',{});
+      for(const item of removed)delete tests[item.id];
+      this.library.putSetting('source-tests',tests);
+    });
+    return {changed:removed.length,blocked:0,items:this.summary()};
+  }
+
+  restoreBuiltin() {
+    this.library.transaction(()=>{
+      this.library.putSetting('builtin-source-removed',false);
+      this.library.putSetting('builtin-source-enabled',true);
+    });
     return this.summary();
   }
 
@@ -431,7 +466,7 @@ class SourceRegistry {
   async inspect(value) {
     const url = inputUrl(value);
     let existing;
-    if (isDefault(url.href) && this.one(DEFAULT_ID).enabled) return { manifest: await this.catalog({ sourceId: DEFAULT_ID, url: url.href }) };
+    if (isDefault(url.href) && this.entries().some(entry=>entry.id===DEFAULT_ID&&entry.enabled)) return { manifest: await this.catalog({ sourceId: DEFAULT_ID, url: url.href }) };
     for (const entry of this.matches(url).slice(0, 3)) {
       try {
         const manifest = await this.catalog({ sourceId: entry.id, url: url.href });
@@ -497,7 +532,7 @@ class SourceRegistry {
 
   catalogForUrl(value) {
     const url=inputUrl(value);
-    if(isDefault(url.href))return this.catalog({sourceId:DEFAULT_ID,url:url.href});
+    if(isDefault(url.href)&&this.entries().some(entry=>entry.id===DEFAULT_ID&&entry.enabled))return this.catalog({sourceId:DEFAULT_ID,url:url.href});
     const matches=this.matches(url);
     if(matches.length===1)return this.catalog({sourceId:matches[0].id,url:url.href});
     return this.inspect(url.href).then(result => result.manifest);

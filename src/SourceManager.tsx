@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Download, FileJson, FlaskConical, Link2, Pencil, Plus, Upload} from 'lucide-react';
+import {Download, FileJson, FlaskConical, Link2, Pencil, Plus, Trash2, Upload} from 'lucide-react';
 import {Dialog, Empty} from './components';
 import {api,errorText,type SourceImport,type SourceItem,type SourceTest} from './types';
 
@@ -20,6 +20,9 @@ function importLabel(report:SourceImport) {
 
 export function SourceManager({report}:{report:(text:string)=>void}) {
   const [sources,setSources]=useState<SourceItem[]>([]);
+  const [loaded,setLoaded]=useState(false);
+  const [selection,setSelection]=useState<Set<string>>(new Set());
+  const [deleting,setDeleting]=useState<SourceItem[]>([]);
   const [query,setQuery]=useState('');
   const [page,setPage]=useState(1);
   const [busy,setBusy]=useState(false);
@@ -33,7 +36,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
   const [testing,setTesting]=useState<SourceItem|null>(null);
   const [keyword,setKeyword]=useState('');
   const [test,setTest]=useState<SourceTest|null>(null);
-  const reload=()=>api.sources().then(setSources).catch(error=>setProblem(errorText(error)));
+  const reload=()=>api.sources().then(items=>{setSources(items);setLoaded(true);}).catch(error=>setProblem(errorText(error)));
   useEffect(()=>{void reload();},[]);
 
   function accept(data:SourceImport) {
@@ -79,6 +82,45 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
     catch(error){setProblem(errorText(error));}
     finally {setBusy(false);}
   }
+  async function enableSelected(enabled:boolean) {
+    setBusy(true);setProblem('');
+    try {
+      const result=await api.setSourcesEnabled([...selection],enabled);
+      setSources(result.items);
+      report('已'+(enabled?'启用 ':'停用 ')+result.changed+' 个书源'
+        +(result.blocked?'，'+result.blocked+' 个书源的规则暂不兼容':''));
+    } catch(error){setProblem(errorText(error));}
+    finally {setBusy(false);}
+  }
+  async function removeSelected() {
+    setBusy(true);setProblem('');
+    const ids=deleting.map(item=>item.id);
+    try {
+      const result=await api.deleteSources(ids);
+      setSources(result.items);setDeleting([]);setImported(null);
+      setSelection(previous=>{
+        const next=new Set(previous);
+        for(const id of ids)next.delete(id);
+        return next;
+      });
+      report('已删除 '+result.changed+' 个书源');
+    } catch(error){setProblem(errorText(error));}
+    finally {setBusy(false);}
+  }
+  async function restoreBuiltin() {
+    setBusy(true);setProblem('');
+    try {setSources(await api.restoreBuiltinSource());report('已恢复内置书源');}
+    catch(error){setProblem(errorText(error));}
+    finally {setBusy(false);}
+  }
+  function select(id:string,checked:boolean) {
+    setSelection(previous=>{
+      const next=new Set(previous);
+      if(checked)next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
   async function saveFile(id?:string) {
     setBusy(true);setProblem('');
     try {if(await api.exportSources(id))report('已导出书源 JSON');}
@@ -94,6 +136,8 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
   }
   const term=query.trim().toLowerCase();
   const list=sources.filter(item=>[item.name,item.group,item.url].some(value=>String(value).toLowerCase().includes(term)));
+  const selected=sources.filter(item=>selection.has(item.id));
+  const allSelected=list.length>0&&list.every(item=>selection.has(item.id));
   const pageSize=40;
   const pages=Math.max(1,Math.ceil(list.length/pageSize));
   const current=Math.min(page,pages);
@@ -106,17 +150,33 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
       <button className="secondary" disabled={busy} onClick={()=>add(true)}><FileJson size={16}/>粘贴 JSON</button>
       <button className="secondary" disabled={busy} onClick={()=>{setLink('');setLinkFilter('');setProblem('');setImported(null);setLinkDialog(true);}}><Link2 size={16}/>链接导入</button>
       <button className="secondary" disabled={busy||!sources.length} onClick={()=>void saveFile()}><Download size={16}/>导出全部</button>
-    </div><input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);}}/></div>
-    {problem&&!editor&&!testing&&!linkDialog&&<p className="error" role="alert">{problem}</p>}
+      {loaded&&!sources.some(item=>item.builtin)&&<button className="secondary" disabled={busy} onClick={()=>void restoreBuiltin()}>恢复内置书源</button>}
+    </div><input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);setSelection(new Set());}}/></div>
+    {!!list.length&&<div className="source-selection">
+      <div className="actions">
+        <button className="secondary" disabled={busy} onClick={()=>setSelection(new Set(allSelected?[]:list.map(item=>item.id)))}>{allSelected?'取消全选':term?'全选筛选结果':'全选书源'}</button>
+        <span className="muted" aria-live="polite">已选 {selected.length} 个</span>
+      </div>
+      {!!selected.length&&<div className="actions">
+        <button className="secondary" disabled={busy||!selected.some(item=>!item.enabled&&!item.warning)} onClick={()=>void enableSelected(true)}>启用选中</button>
+        <button className="secondary" disabled={busy||!selected.some(item=>item.enabled)} onClick={()=>void enableSelected(false)}>停用选中</button>
+        <button className="danger" disabled={busy} onClick={()=>{setProblem('');setDeleting(selected);}}>删除选中</button>
+      </div>}
+    </div>}
+    {problem&&!editor&&!testing&&!linkDialog&&!deleting.length&&<p className="error" role="alert">{problem}</p>}
     {imported&&!editor&&<div className="source-import-status" role="status"><p>{importLabel(imported)}</p>
       {!!imported.errors.length&&<ul>{imported.errors.map(err=><li key={err}>{err}</li>)}</ul>}</div>}
     {!list.length&&<Empty title="没有匹配的书源" description="换个关键词，或选择添加书源。"/>}
     <div className="source-list">
-      {shown.map(item=><article className="source-row" key={item.id}>
-        <div><h2>{item.name}</h2><p className="muted break">{item.url}{item.group?' · '+item.group:''}</p>
+      {shown.map(item=><article className={'source-row'+(selection.has(item.id)?' selected':'')} key={item.id}>
+        <div className="source-row-main">
+          <input type="checkbox" aria-label={'选中 '+item.name} checked={selection.has(item.id)} disabled={busy}
+            onChange={event=>select(item.id,event.target.checked)}/>
+          <div><h2>{item.name}</h2><p className="muted break">{item.url}{item.group?' · '+item.group:''}</p>
           {!item.searchable&&<p className="muted">支持目录链接和正文解析</p>}
           {item.warning&&<p className="source-warning">{item.warning}</p>}
           {item.checked&&<p className="muted">{item.checked.ok?(item.searchable?'搜索、目录、正文已通过':'目录、正文已通过'):'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
+          </div>
         </div>
         <div className="actions">
           <label className="check"><input type="checkbox" aria-label={'启用 '+item.name} checked={item.enabled} disabled={busy||Boolean(item.warning)}
@@ -124,6 +184,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
           <button className="secondary" disabled={busy} aria-label={'测试 '+item.name} onClick={()=>{setTesting(item);setKeyword(item.builtin?'文豪1879':'');setTest(item.checked);setProblem('');}}><FlaskConical size={16}/>测试</button>
           {!item.builtin&&<button className="icon" disabled={busy} aria-label={'编辑 '+item.name} onClick={()=>void edit(item)}><Pencil size={17}/></button>}
           <button className="icon" disabled={busy} aria-label={'导出 '+item.name} onClick={()=>void saveFile(item.id)}><Download size={17}/></button>
+          <button className="icon source-delete" disabled={busy} aria-label={'删除 '+item.name} title="删除书源" onClick={()=>{setProblem('');setDeleting([item]);}}><Trash2 size={17}/></button>
         </div>
       </article>)}
     </div>
@@ -132,6 +193,13 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
       <span>第 {current} / {pages} 页</span>
       <button className="secondary" disabled={current>=pages} onClick={()=>setPage(current+1)}>下一页</button>
     </div></div>}
+    {!!deleting.length&&<Dialog title="删除书源" close={()=>{if(!busy)setDeleting([]);}}>
+      <p>{deleting.length===1?'删除「'+deleting[0].name+'」？':'删除选中的 '+deleting.length+' 个书源？'}</p>
+      <p className="muted">已缓存章节仍可读。依赖这些书源的图书可能无法更新目录或下载新章节。</p>
+      {problem&&<p className="error" role="alert">{problem}</p>}
+      <div className="dialog-actions"><button className="secondary" disabled={busy} onClick={()=>setDeleting([])}>取消</button>
+        <button className="danger" disabled={busy} onClick={()=>void removeSelected()}>确认删除</button></div>
+    </Dialog>}
     {linkDialog&&<Dialog title="链接导入书源" close={()=>{if(!busy)setLinkDialog(false);}}>
       <form className="stack" onSubmit={event=>{event.preventDefault();void importLink();}}>
         <label className="stack">书源链接<input value={link} required autoFocus spellCheck={false} placeholder="JSON 直链或「阅读」一键导入链接" onChange={event=>setLink(event.target.value)}/></label>

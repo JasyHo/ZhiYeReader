@@ -5,6 +5,7 @@ export type SourceItem = {id:string;name:string;url:string;group:string;enabled:
 export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;url:string;request?:string;sourceId:string;sourceName:string};
 export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[]};
 export type WebSearchResult = {title:string;snippet:string;url:string;host:string};
+export type SourceChange = {changed:number;blocked:number;items:SourceItem[]};
 export type SourceImport = {added:number;updated:number;skipped:number;limited:number;disabled:number;errors:string[];items:SourceItem[]};
 export type Collection = {id:string;name:string;bookIds:string[]};
 export type PickedBatch = {kind:'batch';token:string;names:string[]};
@@ -38,6 +39,9 @@ interface ReaderApi {
   savePreviewSource(token:string):Promise<SourceItem>;
   exportSources(id?:string):Promise<string|null>;
   sourceEnabled(id:string,enabled:boolean):Promise<SourceItem[]>;
+  setSourcesEnabled(ids:string[],enabled:boolean):Promise<SourceChange>;
+  deleteSources(ids:string[]):Promise<SourceChange>;
+  restoreBuiltinSource():Promise<SourceItem[]>;
   testSource(id:string,key:string):Promise<SourceTest>;
   searchOnline(keyword:string,page:number,id?:string):Promise<SearchSourceResult[]>;
   previewSource(result:SourceResult):Promise<Preview>;

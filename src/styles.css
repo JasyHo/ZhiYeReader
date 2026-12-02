@@ -180,6 +180,12 @@ label { line-height: 1.45; }
 .online-search-results .source-pill { color:var(--accent); background:var(--accent-soft); border-radius:5px; padding:3px 7px; margin:0; }
 .online-book-icon { display:grid; place-items:center; height:42px; color:var(--accent); background:var(--accent-soft); border-radius:8px; }
 .source-row { display:flex; align-items:start; justify-content:space-between; gap:12px; padding:13px 15px; border:1px solid var(--line); border-radius:9px; background:var(--surface); }
+.source-selection { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+.source-row-main { display:flex; gap:12px; align-items:flex-start; min-width:0; }
+.source-row-main input { flex-shrink:0; margin-top:4px; }
+.source-row-main > div { min-width:0; }
+.source-row.selected { border-color:var(--accent); background:var(--accent-soft); }
+.source-delete { color:#9b293b; }
 .source-row h2 { font-size:16px; }
 .source-row p { font-size:12px; margin-top:5px; }
 .source-row .actions { flex-shrink:0; }
