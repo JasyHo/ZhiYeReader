@@ -82,6 +82,17 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $folder = "release/uploads/$version"
           $assets = @("$folder/ZhiYeReader-$version-win32-x64.zip", "$folder/ZhiYeReader-$version-win32-x64.zip.sha256", "$folder/manifest.json")
-          $notes = "变更记录：https://github.com/$env:GH_REPO/blob/$env:GITHUB_REF_NAME/CHANGELOG.md。升级前请导出书库备份，解压到新目录后运行完整程序文件夹。已通过核心测试、桌面测试、发布程序启动及上一稳定版升级测试。"
-          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --title "纸页阅读器 $version" --notes $notes --draft
+          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $heading = '^## ' + [regex]::Escape($version) + '(?:$|[（( ])'
+          $section = @($lines -match $heading)
+          if ($section.Count -ne 1) { throw "Expected one CHANGELOG section for $version" }
+          $start = [array]::IndexOf($lines, $section[0]) + 1
+          $end = $start
+          while ($end -lt $lines.Count -and $lines[$end] -notmatch '^## ') { $end++ }
+          $changes = ($lines | Select-Object -Skip $start -First ($end - $start)) -join "`n"
+          if ([string]::IsNullOrWhiteSpace($changes)) { throw "Empty CHANGELOG section for $version" }
+          $notes = $changes.Trim() + "`n`n[本版核验清单](https://github.com/$env:GH_REPO/blob/$env:GITHUB_REF_NAME/TESTING.md)`n`n升级前请导出书库备份，将完整程序解压到新目录后运行。"
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --title "纸页阅读器 $version" --notes-file $notesFile --draft
           gh release edit $env:GITHUB_REF_NAME --draft=false --latest
