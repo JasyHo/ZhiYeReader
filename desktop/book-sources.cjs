@@ -169,7 +169,10 @@ function fieldOr(root,rule,script) {
 
 function linkSpecs(root,rule,base,bookUrl=base,script) {
   if(!rule)return [];
-  const value=String(rule).replace(/\{\{\s*book\.bookUrl\s*\}\}/gu,bookUrl)
+  const value=String(rule).replace(/@get:\{([^{}]+)\}/gu,(_,key)=>{
+    if(!script)throw new Error('书源变量需要解析上下文。');
+    return String(script.run('java.get('+JSON.stringify(key.trim())+')','')??'');
+  }).replace(/\{\{\s*book\.bookUrl\s*\}\}/gu,bookUrl)
     .replace(/\{\{\s*baseUrl\s*\}\}/gu,base);
   const shape=value.replace(/\{\{[\s\S]*?\}\}|\{(\$\.[\w.[\]-]+)\}/gu,'field');
   const direct=!javascript.test(value)&&(/^https?:/iu.test(shape)||(/^\/(?!\/)/u.test(shape)&&!/[\[\]()@]/u.test(shape)&&!/^\/(?:html|body)(?:\/|$)/iu.test(shape)));

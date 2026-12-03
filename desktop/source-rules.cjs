@@ -242,6 +242,18 @@ function rows(root,rule,script) {
 }
 
 function field(root,rule,mode='text',script) {
+  const assignment=String(rule??'').match(/@put:\{([^{}]+)\}$/u);
+  if(assignment) {
+    if(!script)throw new Error('书源变量需要解析上下文。');
+    for(const entry of assignment[1].split(',')) {
+      const separator=entry.indexOf(':');
+      if(separator<1)throw new Error('书源变量赋值格式无效。');
+      const key=entry.slice(0,separator).trim(),expression=entry.slice(separator+1).trim();
+      const value=field(root,expression,mode,script);
+      script.run('java.put('+JSON.stringify(key)+','+JSON.stringify(value)+')','');
+    }
+    rule=String(rule).slice(0,assignment.index);
+  }
   return ruleValues(root,rule,mode,script).join('\n').trim();
 }
 

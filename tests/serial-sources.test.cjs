@@ -7,6 +7,25 @@ const { pageContext, rows, field, paragraphs } = require('../desktop/source-rule
 
 const host = 'https://serial.example.org';
 
+test('目录规则可以存取作品编号变量，分开的解析请求相互隔离',async t=>{
+  const db=new Library(':memory:');t.after(()=>db.close());
+  const registry=new SourceRegistry(db,async url=>{
+    const address=new URL(url);
+    if(address.pathname==='/book')return {url,mime:'application/json',html:'{"id":42,"name":"海风","chapters":[{"title":"第一章","page":1}]}'};
+    assert.equal(address.searchParams.get('book'),'42');
+    return {url,mime:'application/json',html:'{"content":"正文已取得。"}'};
+  });
+  const report=registry.import({bookSourceUrl:host,bookSourceName:'变量规则',searchUrl:'/search',ruleSearch:{bookList:'books',name:'name',bookUrl:'url'},
+    ruleBookInfo:{name:'name@put:{bid:id}'},ruleToc:{chapterList:'chapters',chapterName:'title',chapterUrl:'/read?page={{$.page}}&book=@get:{bid}'},
+    ruleContent:{content:'content'}});
+  const sourceId=report.items.find(item=>item.name==='变量规则').id;
+  const catalog=await registry.catalog({sourceId,url:host+'/book'});
+  assert.equal(catalog.title,'海风');
+  assert.equal(new URL(catalog.chapters[0].url).searchParams.get('book'),'42');
+  const chapter=await registry.chapter({sourceId,url:catalog.chapters[0].url});
+  assert.deepEqual(chapter.paragraphs,['正文已取得。']);
+});
+
 test('目录列表的末尾 @a 按子元素解析，属性和正文提取照常工作',()=>{
   const page=pageContext('<div class="accordion-item"><h3><a href="/chapter/1">序章</a></h3><a href="/chapter/2">第一章</a></div>');
   try {

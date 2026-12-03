@@ -14,7 +14,7 @@ function scriptRules(source) {
 }
 
 function scriptNeeded(source) {
-  return scriptRules(source).some(rule=>javascript.test(rule)||templateUsesScript(rule));
+  return scriptRules(source).some(rule=>javascript.test(rule)||templateUsesScript(rule)||/@(?:put|get):\{/u.test(rule));
 }
 
 function scriptRestriction(source) {
