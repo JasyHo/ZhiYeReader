@@ -28,6 +28,7 @@ let closeApproved=false;
 let closeRequest=null;
 let closeTimer;
 const pending = new Map();
+const editionPreviews = new Map();
 const onlineSearches=new Map();
 const pickedBatches = new Map();
 const name = '纸页阅读器';
@@ -276,7 +277,21 @@ function handlers() {
       return library.refresh(id, await sourceRegistry.catalogForBook(book));
     },
     addEdition: async (id, url) => library.addEdition(id, await sourceRegistry.catalogForUrl(url)),
-    switchEdition: async (id, url) => library.switchEdition(id, await sourceRegistry.catalogForUrl(url)),
+    previewEdition: async (id, url) => {
+      const catalog = await sourceRegistry.catalogForUrl(url);
+      const {comparison}=library.editionPlan(id,catalog);
+      const token=randomUUID();
+      editionPreviews.set(token,{id,catalog,comparison,expires:Date.now()+5*60*1000});
+      if (editionPreviews.size>10) editionPreviews.delete(editionPreviews.keys().next().value);
+      return {...comparison,token};
+    },
+    switchEdition: (id, token) => {
+      const entry=editionPreviews.get(token);
+      if (!entry || entry.id!==id || entry.expires<Date.now()) throw new Error('对照预览已失效，请重新查看。');
+      const result=library.switchEdition(id,entry.catalog,entry.comparison);
+      editionPreviews.delete(token);
+      return result;
+    },
     clearDownloads: id => {downloads.cancelPreload(id);return library.clearDownloads(id);},
     progress: (id, chapter, anchor) => { library.saveProgress(id, chapter, anchor); },
     style: id => library.getStyle(id),

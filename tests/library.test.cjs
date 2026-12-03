@@ -380,6 +380,12 @@ test('备用书源：按唯一标题保留章节身份、已保存正文、进�
   database.addMark(id,chapters[0].id,0,'书签');
   assert.throws(()=>database.addEdition(id,{...other,title:'不同名'}),/书名不同/u);
   database.addEdition(id,other);
+  const comparison=database.editionPlan(id,other).comparison;
+  assert.deepEqual(comparison.progress,{title:chapters[0].title,targetTitle:other.chapters[0].title,ordinal:1,paragraph:1,offset:1});
+  assert.equal(comparison.matched.length,3);
+  database.saveProgress(id,chapters[0].id,{paragraph:0,offset:2,percent:30});
+  assert.throws(()=>database.switchEdition(id,other,comparison),/重新查看章节对照/u);
+  assert.equal(database.detail(id).book.url,original.url);
   assert.throws(()=>database.switchEdition(id,{...other,chapters:other.chapters.slice(1)}),/无法匹配/u);
   const moved=database.switchEdition(id,other);
   assert.equal(moved.position.chapter_id,chapters[0].id);

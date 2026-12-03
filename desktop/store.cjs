@@ -177,36 +177,61 @@ class Library {
     });
   }
 
-  switchEdition(bookId, catalog) {
+  editionPlan(bookId, catalog) {
+    const book = this.get('SELECT url FROM books WHERE id=?', bookId);
+    if (!book || !this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?', bookId, catalog.url)) {
+      throw new Error('请先添加并验证备用书源。');
+    }
+    const old = this.all(`SELECT c.id,c.title,c.body IS NOT NULL AS cached,
+      EXISTS(SELECT 1 FROM chapter_reads r WHERE r.chapter_id=c.id) AS read,
+      EXISTS(SELECT 1 FROM marks m WHERE m.chapter_id=c.id) AS marked
+      FROM chapters c WHERE c.book_id=? ORDER BY c.ordinal,c.id`, bookId);
+    const match = new Map();
+    for (const chapter of old) {
+      const key = normalize(chapter.title);
+      if (key) match.set(key, match.has(key) ? null : chapter);
+    }
+    const keys = catalog.chapters.map(chapter=>normalize(chapter.title));
+    const frequency = new Map();
+    for (const key of keys) frequency.set(key,(frequency.get(key)||0)+1);
+    const matches = keys.map(key=>frequency.get(key)===1?match.get(key):undefined);
+    const kept = new Set(matches.filter(Boolean).map(chapter=>chapter.id));
+    const progress = this.get('SELECT chapter_id,paragraph,offset FROM progress WHERE book_id=?', bookId);
+    const from = old.find(chapter=>chapter.id===progress?.chapter_id);
+    const target = from?matches.findIndex(chapter=>chapter?.id===from.id):-1;
+    const unmatched = old.filter(chapter=>!kept.has(chapter.id)).map(chapter=>{
+      const reasons=[];
+      if (chapter.id===from?.id) reasons.push('阅读进度');
+      if (chapter.cached) reasons.push('离线正文');
+      if (chapter.read) reasons.push('已读');
+      if (chapter.marked) reasons.push('书签或笔记');
+      return {title:chapter.title,reasons};
+    });
+    const matched=[],added=[];
+    catalog.chapters.forEach((chapter,index)=>{
+      if (matches[index]) matched.push({from:matches[index].title,to:chapter.title});
+      else added.push(chapter.title);
+    });
+    let blocker='';
+    if (unmatched.some(chapter=>chapter.reasons.length)) blocker='新目录无法匹配部分有阅读记录或离线正文的章节。可把新版本单独加入书架。';
+    else if (!matched.length) blocker='两个目录没有可靠的同名章节。';
+    else if (this.get('SELECT 1 FROM books WHERE origin=? AND id<>?', catalog.key, bookId)) blocker='该版本已作为另一册加入书架。';
+    else if (this.get("SELECT 1 FROM jobs j JOIN chapters c ON c.id=j.chapter_id WHERE c.book_id=? AND j.state IN ('queued','running')", bookId)) {
+      blocker='请先暂停这本书的下载任务，再预览对照。';
+    }
+    const comparison={
+      currentUrl:book.url,targetUrl:catalog.url,matched,added,unmatched,blocker,
+      progress:from?{title:from.title,targetTitle:catalog.chapters[target]?.title??null,
+        ordinal:target<0?null:target+1,paragraph:progress.paragraph+1,offset:progress.offset}:null
+    };
+    return {book,old,matches,kept,comparison};
+  }
+
+  switchEdition(bookId, catalog, expected) {
     return this.transaction(() => {
-      const book = this.get('SELECT * FROM books WHERE id=?', bookId);
-      if (!book || !this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?', bookId, catalog.url)) {
-        throw new Error('请先添加并验证备用书源。');
-      }
-      if (this.get("SELECT 1 FROM jobs j JOIN chapters c ON c.id=j.chapter_id WHERE c.book_id=? AND j.state IN ('queued','running')", bookId)) {
-        throw new Error('请先暂停这本书的下载任务。');
-      }
-      if (this.get('SELECT 1 FROM books WHERE origin=? AND id<>?', catalog.key, bookId)) throw new Error('该版本已作为另一册加入书架。');
-      const old = this.all('SELECT c.id,c.title,c.body,EXISTS(SELECT 1 FROM chapter_reads r WHERE r.chapter_id=c.id) OR EXISTS(SELECT 1 FROM marks m WHERE m.chapter_id=c.id) AS marked FROM chapters c WHERE c.book_id=?', bookId);
-      const match = new Map();
-      old.forEach(chapter => {
-        const key = normalize(chapter.title);
-        match.set(key, match.has(key) ? null : chapter);
-      });
-      const frequency = new Map();
-      catalog.chapters.forEach(chapter=>{ const key=normalize(chapter.title); frequency.set(key,(frequency.get(key)||0)+1); });
-      const matches = catalog.chapters.map(chapter => {
-        const key = normalize(chapter.title);
-        return frequency.get(key) === 1 ? match.get(key) : null;
-      });
-      const progress = this.get('SELECT chapter_id FROM progress WHERE book_id=?', bookId);
-      const localChapters = new Set(old.filter(chapter => chapter.body||chapter.marked).map(chapter => chapter.id));
-      matches.filter(Boolean).forEach(chapter => localChapters.delete(chapter.id));
-      if ((progress && !matches.some(chapter => chapter?.id === progress.chapter_id)) || localChapters.size) {
-        throw new Error('新目录无法匹配当前进度、已读、书签或部分已下载章节。可把新版本单独加入书架。');
-      }
-      if (!matches.some(Boolean)) throw new Error('两个目录没有可靠的同名章节。');
-      const kept = new Set(matches.filter(Boolean).map(chapter => chapter.id));
+      const {book,old,matches,kept,comparison}=this.editionPlan(bookId,catalog);
+      if (comparison.blocker) throw new Error(comparison.blocker);
+      if (expected && JSON.stringify(expected)!==JSON.stringify(comparison)) throw new Error('书库在预览后有变化，请重新查看章节对照。');
       old.filter(chapter => !kept.has(chapter.id)).forEach(chapter => this.run('DELETE FROM chapters WHERE id=?', chapter.id));
       catalog.chapters.forEach((chapter, index) => {
         const previous = matches[index];

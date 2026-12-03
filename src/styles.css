@@ -254,6 +254,17 @@ label { line-height: 1.45; }
 .more { margin-top: 13px; }
 .source-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 0; }
 .source-item small { display: block; }
+.edition-comparison { display:grid; gap:10px; }
+.edition-comparison p { margin:0; }
+.edition-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0; }
+.edition-summary > div,.edition-position { padding:10px; border:1px solid var(--line); border-radius:8px; }
+.edition-summary dt { color:var(--muted); font-size:12px; }
+.edition-summary dd { margin:4px 0 0; font-weight:650; }
+.edition-position p { margin-top:5px; overflow-wrap:anywhere; }
+.edition-chapters { padding:8px 0; border-bottom:1px solid var(--line); }
+.edition-chapters summary { cursor:pointer; }
+.edition-chapters ul { max-height:180px; overflow:auto; padding-left:24px; margin:8px 0; }
+.edition-chapters li { padding:4px 0; overflow-wrap:anywhere; }
 .download-counters { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; }
 .download-counters div { padding: 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); display: flex; align-items: baseline; gap: 9px; font-size: 13px; }
 .download-counters b { color: var(--accent); font-size: 25px; }

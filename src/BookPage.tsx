@@ -2,7 +2,17 @@ import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw, Trash2} from 'lucide-react';
 import {Cover,Dialog,TocOrderSelect,formatSize} from './components';
 import {BookCollections} from './Collections';
-import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail,type TocOrder} from './types';
+import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail,type EditionComparison,type TocOrder} from './types';
+
+function ChapterComparisonList({title,chapters}:{title:string;chapters:string[]}) {
+  const [limit,setLimit]=useState(30);
+  if(!chapters.length)return null;
+  return <details className="edition-chapters">
+    <summary>{title} · {chapters.length} 章</summary>
+    <ul>{chapters.slice(0,limit).map((chapter,index)=><li key={index}>{chapter}</li>)}</ul>
+    {limit<chapters.length&&<button className="plain" onClick={()=>setLimit(limit+30)}>再显示 {Math.min(30,chapters.length-limit)} 章</button>}
+  </details>;
+}
 
 export function BookPage({id,back,deleted,read,report,collections,collectionsChanged,tocOrder,changeTocOrder}:{tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;id:string;back:()=>void;deleted:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
   const [detail,setDetail]=useState<Detail>();
@@ -19,6 +29,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
   const metadataAttempted=useRef(false);
   const [source,setSource]=useState('');
   const [sourceOpen,setSourceOpen]=useState(false);
+  const [comparison,setComparison]=useState<EditionComparison|null>(null);
   const [busy,setBusy]=useState(false);
   const [confirm,setConfirm]=useState(false);
   const [confirmDelete,setConfirmDelete]=useState(false);
@@ -133,14 +144,44 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
         setEdit(false);
       },()=> '已保存书籍信息')}>保存</button></div>
     </Dialog>}
-    {sourceOpen&&<Dialog title="备用书源" close={()=>setSourceOpen(false)}>
+    {sourceOpen&&<Dialog title={comparison?'换源对照':'备用书源'} close={()=>{if(!busy){setSourceOpen(false);setComparison(null);setError('');}}}>
+      {comparison?<div className="edition-comparison">
+        <p className="muted break" title={comparison.targetUrl}>备用来源 {new URL(comparison.targetUrl).host}</p>
+        <dl className="edition-summary">
+          <div><dt>匹配</dt><dd>{comparison.matched.length} 章</dd></div>
+          <div><dt>备用源新增</dt><dd>{comparison.added.length} 章</dd></div>
+          <div><dt>原源未匹配</dt><dd>{comparison.unmatched.length} 章</dd></div>
+        </dl>
+        <section className="edition-position">
+          <strong>续读位置</strong>
+          {comparison.progress
+            ?<p>{comparison.progress.targetTitle
+              ?`第 ${comparison.progress.ordinal} 项 · ${comparison.progress.targetTitle} · 第 ${comparison.progress.paragraph} 段`
+              :`未匹配「${comparison.progress.title}」`}</p>
+            :<p>当前没有阅读进度</p>}
+        </section>
+        {comparison.blocker&&<p className="error" role="alert">{comparison.blocker}</p>}
+        <ChapterComparisonList title="已匹配" chapters={comparison.matched.map(row=>row.from===row.to?row.from:row.from+' → '+row.to)}/>
+        <ChapterComparisonList title="备用源新增" chapters={comparison.added}/>
+        <ChapterComparisonList title="原源未匹配" chapters={comparison.unmatched.map(row=>row.reasons.length?row.title+'（'+row.reasons.join('、')+'）':row.title)}/>
+        <div className="dialog-actions">
+          <button className="secondary" disabled={busy} onClick={()=>{setComparison(null);setError('');}}>返回书源列表</button>
+          <button className="primary" disabled={busy||Boolean(comparison.blocker)} onClick={()=>void perform(
+            ()=>api.switchEdition(id,comparison.token),()=>{setComparison(null);return '已切换当前书源';}
+          )}>确认切换</button>
+        </div>
+      </div>:<>
       <p className="muted">当前来源</p><p className="break">{book.url}</p>
       {editions.map(edition=><div className="source-item" key={edition.url}><span className="break">{edition.label}<small>{edition.url}</small></span>
-        <button className="secondary" disabled={busy} onClick={()=>void perform(()=>api.switchEdition(id,edition.url),()=> '已切换当前书源')}>切换</button></div>)}
+        <button className="secondary" disabled={busy} onClick={()=>void perform(
+          async()=>setComparison(await api.previewEdition(id,edition.url))
+        )}>预览章节对照</button></div>)}
+      {busy&&<p className="muted" role="status">正在读取书源目录…</p>}
       <form className="stack" onSubmit={event=>{event.preventDefault();void perform(()=>api.addEdition(id,source),()=>{setSource('');return '已添加备用书源';});}}>
         <label className="stack">备用目录链接<input type="url" required value={source} onChange={event=>setSource(event.target.value)}/></label>
         <button className="primary" disabled={busy||!source}>验证并添加</button>
       </form>
+      </>}
       {error&&<p className="error" role="alert">{error}</p>}
     </Dialog>}
     {confirm&&<Dialog title="清理离线正文" close={()=>setConfirm(false)}>

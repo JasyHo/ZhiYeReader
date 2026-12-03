@@ -20,6 +20,11 @@ export type Book = { id: string; title: string; author: string; categories: stri
 export type TocOrder = 'asc' | 'desc';
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null; word_count: number | null; updated_at: string };
 export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
+export type EditionComparison = {
+  token:string;currentUrl:string;targetUrl:string;blocker:string;
+  matched:{from:string;to:string}[];added:string[];unmatched:{title:string;reasons:string[]}[];
+  progress:{title:string;targetTitle:string|null;ordinal:number|null;paragraph:number;offset:number}|null;
+};
 export type ReadChapter = { id: string; title: string; paragraphs: string[] | null; state: Chapter['state']; word_count: number | null; updated_at: string };
 export type Preview = { token: string; title: string; author: string; source: Book['source']; url: string; description: string; warning: string; chapters: string[]; sample: string[]; generatedSource: {name:string;searchable:boolean}|null };
 export type OnlineBook = { title: string; author: string; category: string; url: string };
@@ -84,7 +89,8 @@ interface ReaderApi {
   jobAction(action: JobAction, book?: string): Promise<Job[]>;
   refresh(book: string): Promise<number>;
   addEdition(book: string, url: string): Promise<Detail>;
-  switchEdition(book: string, url: string): Promise<Detail>;
+  previewEdition(book: string, url: string): Promise<EditionComparison>;
+  switchEdition(book: string, token: string): Promise<Detail>;
   clearDownloads(book: string): Promise<number>;
   progress(book: string, chapter: string, anchor: Anchor): Promise<void>;
   style(book?: string | null): Promise<SavedStyle>;
