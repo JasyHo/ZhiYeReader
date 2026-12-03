@@ -46,6 +46,13 @@ const fetchHtml = createFetcher({
 
 function safeName(value) { return String(value).replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '_').slice(0,110) || '图书'; }
 
+function importPreview(token,title,author) {
+  const manifest=pending.get(token);
+  if (!manifest) throw new Error('导入预览已过期，请重新打开文件或链接。');
+  return {...manifest,title:String(title||manifest.title).trim().slice(0,160)||manifest.title,
+    author:String(author||manifest.author).trim().slice(0,120)};
+}
+
 async function preview(manifest, sample, definition) {
   const token = randomUUID();
   pending.set(token, manifest);
@@ -140,7 +147,7 @@ async function autoUpdate() {
 
 function handlers() {
   return {
-    books: () => library.books(),
+    books: includeOffShelf => library.books(includeOffShelf===true),
     collections: () => library.collections(),
     saveCollection: (id,name) => library.saveCollection(id,name),
     deleteCollection: id => library.deleteCollection(id),
@@ -207,6 +214,7 @@ function handlers() {
       return enabled ? autoUpdate() : 0;
     },
     detail: id => library.detail(id),
+    setShelfMembership: (id,shelved) => library.setShelfMembership(id,shelved),
     deleteBook: id => library.deleteBook(id),
     sample: () => library.add(sampleBook()),
     bookCover: id => library.bookCover(id),
@@ -249,16 +257,21 @@ function handlers() {
       const { manifest, sample, definition } = await sourceRegistry.inspect(url);
       return preview(manifest, sample, definition);
     },
+    openPreview: (token,title,author) => {
+      const manifest=importPreview(token,title,author);
+      if (manifest.source!=='web') throw new Error('此选项仅适用于在线搜书。');
+      const result=library.add(manifest,{toShelf:false});
+      pending.delete(token);
+      return result;
+    },
     commit: (token, from, to, title, author) => {
-      const manifest = pending.get(token);
-      if (!manifest) throw new Error('导入预览已过期，请重新打开文件或链接。');
+      const manifest=importPreview(token,title,author);
       const first = Math.max(0, Math.floor(Number(from) || 1) - 1);
       const end = Math.min(manifest.chapters.length, Math.floor(Number(to) || 0));
       const selected = manifest.chapters.slice(first, end);
       if (!selected.length) throw new Error('请至少选中一章。');
       const body = manifest.source === 'web' ? manifest : { ...manifest, chapters: selected };
-      const result = library.add({ ...body, title: String(title || manifest.title).trim().slice(0,160) || manifest.title,
-        author: String(author || manifest.author).trim().slice(0,120) });
+      const result=library.add(body);
       if (manifest.source === 'web') {
         const urls = new Set(selected.map(chapter => chapter.url));
         downloads.enqueue(result.id, library.detail(result.id).chapters.filter(chapter => urls.has(chapter.url)).map(chapter => chapter.id));

@@ -83,14 +83,16 @@ class Library {
     }
   }
 
-  add(manifest) {
+  add(manifest, {toShelf=true}={}) {
     return this.transaction(() => {
-      const existing = this.get('SELECT id FROM books WHERE origin=?', manifest.key);
+      const existing = this.get("SELECT id,NOT EXISTS(SELECT 1 FROM settings s WHERE s.key='off-shelf:'||books.id) AS shelved FROM books WHERE origin=?", manifest.key);
+      if (existing && !toShelf) return {id:existing.id,added:0,existing:true};
       const id = existing?.id || randomUUID();
       const now = Date.now();
       if (!existing) this.run('INSERT INTO books VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         id, manifest.key, manifest.title, manifest.author, manifest.categories, manifest.description,
         manifest.source, manifest.url, now, now, 'reading', 0);
+      if (!toShelf || existing && !existing.shelved) this.setShelfMembership(id,toShelf);
       const sourceKey='source-for-book:'+id;
       const source = manifest.sourceId && manifest.sourceRequest ? {id:manifest.sourceId,request:manifest.sourceRequest} :
         manifest.sourceId || manifest.sourceDefinition;
@@ -99,8 +101,16 @@ class Library {
       if(manifest.completeSuduCatalog)this.putSetting('sudu-catalog-complete:'+id,true);
       const changed = this.addChapters(id, manifest.chapters);
       if (changed) this.run('UPDATE books SET updated=? WHERE id=?', now, id);
-      return { id, added: changed, existing: Boolean(existing) };
+      return { id, added: changed, existing: Boolean(existing?.shelved) };
     });
+  }
+
+  setShelfMembership(id, shelved) {
+    if (typeof shelved !== 'boolean') throw new Error('书架状态无效。');
+    if (!this.get('SELECT 1 FROM books WHERE id=?',id)) throw new Error('这本书已不存在。');
+    const key='off-shelf:'+id;
+    if (shelved) this.run('DELETE FROM settings WHERE key=?',key);
+    else this.putSetting(key,true);
   }
 
   addChapters(book, chapters) {
@@ -125,8 +135,23 @@ class Library {
     for(const row of rows)update.run(countWords(JSON.parse(row.body)),row.id);
   }
 
-  books() {
-    const books=this.all("SELECT b.*, EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover, EXISTS(SELECT 1 FROM settings s WHERE s.key='sudu-catalog-complete:'||b.id) AS complete_sudu_catalog, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
+  books(includeOffShelf=false) {
+    return this.bookSummaries({includeOffShelf});
+  }
+
+  bookSummaries({id,includeOffShelf}) {
+    const where=id!==undefined?'WHERE b.id=?':includeOffShelf?'':'WHERE hidden.key IS NULL';
+    const books=this.all(`SELECT b.*,hidden.key IS NULL AS shelved,
+      EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover,
+      EXISTS(SELECT 1 FROM settings s WHERE s.key='sudu-catalog-complete:'||b.id) AS complete_sudu_catalog,
+      p.chapter_id,p.paragraph,p.percent,p.updated AS last_read,current.title AS current_title,current.ordinal AS current_ordinal,
+      COUNT(c.id) AS total,COALESCE(SUM(c.state='ready'),0) AS saved,COUNT(cr.chapter_id) AS read_count,
+      COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes,
+      COALESCE(r.seconds,0) AS seconds FROM books b
+      LEFT JOIN settings hidden ON hidden.key='off-shelf:'||b.id
+      LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id
+      LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id
+      ${where} GROUP BY b.id ORDER BY b.pinned DESC,COALESCE(p.updated,b.created) DESC`,...(id!==undefined?[id]:[]));
     return books.map(book=>({...book,
       synopsis_placeholder:isSudu(book.url)&&suduDescriptionPlaceholder(book.description),
       catalog_incomplete:isSudu(book.url)&&book.total>=999&&!book.complete_sudu_catalog
@@ -134,8 +159,9 @@ class Library {
   }
 
   detail(id) {
-    const book = this.books().find(item => item.id === id);
-    if (!book) throw new Error('书架里没有这本书。');
+    if (typeof id!=='string'||!id) throw new Error('这本书已不存在。');
+    const [book]=this.bookSummaries({id});
+    if (!book) throw new Error('这本书已不存在。');
     return {
       book,
       chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,c.word_count,c.updated_at,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
@@ -257,7 +283,7 @@ class Library {
     return this.transaction(()=>{
       const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
       if(!deleted)return false;
-      this.run('DELETE FROM settings WHERE key IN (?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id);
+      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id);
       this.putSetting('reading-tabs',this.workspaceTabs());
       return true;
     });

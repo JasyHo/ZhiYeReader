@@ -1,13 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const methods = [
-  'books','collections','saveCollection','deleteCollection','setBookCollections','workspaceTabs','saveWorkspaceTabs','setRead','discover','autoCheck','setAutoCheck','detail','deleteBook','sample','updateBook','bookCover','fillBookMetadata','choose','chooseFolder','importPicked','releaseBatch','importFile','previewFile','previewWeb','commit',
+  'books','collections','saveCollection','deleteCollection','setBookCollections','workspaceTabs','saveWorkspaceTabs','setRead','discover','autoCheck','setAutoCheck','detail','setShelfMembership','deleteBook','sample','updateBook','bookCover','fillBookMetadata','choose','chooseFolder','importPicked','releaseBatch','importFile','previewFile','previewWeb','openPreview','commit',
   'chapter','preload','enqueue','jobs','jobAction','refresh','addEdition','previewEdition','switchEdition','clearDownloads',
   'progress','style','saveStyle','search','marks','addMark','deleteMark','readTime','copyText',
   'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','startOnlineSearch','cancelOnlineSearch','previewSource',
   'backup','restore','automaticBackups','openAutomaticBackups','restoreAutomaticBackup','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];
 const pendingWrites=new Set();
-const writes=new Set(['progress','readTime','saveStyle','saveWorkspaceTabs','setRead','addMark','deleteMark','restore','restoreAutomaticBackup']);
+const writes=new Set(['progress','readTime','saveStyle','saveWorkspaceTabs','setRead','addMark','deleteMark','restore','restoreAutomaticBackup','setShelfMembership','openPreview']);
 let beforeClose;
 ipcRenderer.on('reader:prepare-close',async (_event,request)=>{
   try {

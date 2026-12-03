@@ -60,6 +60,31 @@ test('书架：重复导入、状态和置顶、位置持久化、全局与单�
   } finally {reopened.close();}
 });
 
+test('试读与书架：移出后保留离线正文、进度及笔记，备份恢复保留书架状态',t=>{
+  const {database}=testDatabase(t);
+  const manifest=sampleBook();
+  const {id}=database.add(manifest,{toShelf:false});
+  assert.equal(database.books().length,0);
+  const chapter=database.detail(id).chapters[0];
+  database.saveProgress(id,chapter.id,{paragraph:1,offset:2,percent:12});
+  database.addMark(id,chapter.id,1,'试读笔记');
+  assert.deepEqual(database.add(manifest),{id,added:0,existing:false});
+  assert.equal(database.books()[0].id,id);
+  assert.equal(database.add(manifest,{toShelf:false}).id,id);
+  assert.equal(database.books()[0].shelved,1);
+  database.setShelfMembership(id,false);
+  const backup=database.backup();
+  database.deleteBook(id);
+  database.restore(backup);
+  assert.equal(database.books().length,0);
+  assert.equal(database.books(true)[0].id,id);
+  assert.equal(database.detail(id).position.offset,2);
+  assert.equal(database.marks(id)[0].note,'试读笔记');
+  assert.equal(database.chapter(chapter.id).state,'ready');
+  database.setShelfMembership(id,true);
+  assert.equal(database.books()[0].id,id);
+});
+
 test('自定义背景：样式隔离、重开与备份恢复，旧设置和无效图片回退',t=>{
   const {database,path}=testDatabase(t);
   const {id}=database.add(sampleBook());

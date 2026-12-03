@@ -16,7 +16,7 @@ export type Font = 'song' | 'hei' | 'kai' | 'system';
 export type Style = { font: Font; size: number; line: number; gap: number; indent: boolean; width: number; theme: Theme; backgroundImage: string; mode: 'scroll' | 'page'; script: ReadingScript; scrollSpeed: number; preloadCount: number };
 export type Anchor = { paragraph: number; offset: number; percent: number };
 export type Position = Anchor & { chapter_id: string; updated: number };
-export type Book = { id: string; title: string; author: string; categories: string; description: string; has_cover: number; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
+export type Book = { id: string; title: string; author: string; categories: string; description: string; shelved: number; has_cover: number; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
 export type TocOrder = 'asc' | 'desc';
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null; word_count: number | null; updated_at: string };
 export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
@@ -39,7 +39,7 @@ type SavedBook = { id: string; added: number; existing: boolean };
 export type AutomaticBackup={id:string;created:number;reason:'upgrade'|'restore';fromVersion:string|null;toVersion:string;size:number};
 interface ReaderApi {
   onBeforeClose(callback:()=>Promise<void>):()=>void;
-  books(): Promise<Book[]>;
+  books(includeOffShelf?:boolean): Promise<Book[]>;
   sources():Promise<SourceItem[]>;
   sourceDefinition(id:string):Promise<object>;
   saveSources(text:string,id:string|null):Promise<SourceImport>;
@@ -69,6 +69,7 @@ interface ReaderApi {
   autoCheck(): Promise<boolean>;
   setAutoCheck(enabled:boolean): Promise<number>;
   detail(id: string): Promise<Detail>;
+  setShelfMembership(id:string,shelved:boolean):Promise<void>;
   deleteBook(id:string):Promise<boolean>;
   sample(): Promise<SavedBook>;
   updateBook(id: string, changes: BookEdit, cover?:Uint8Array): Promise<Detail>;
@@ -82,6 +83,7 @@ interface ReaderApi {
   previewFile(name: string, data: Uint8Array): Promise<Preview>;
   previewWeb(url: string): Promise<Preview>;
   commit(token: string, start: number, end: number, title: string, author: string): Promise<SavedBook>;
+  openPreview(token:string,title:string,author:string):Promise<SavedBook>;
   chapter(id: string, download: boolean): Promise<ReadChapter>;
   preload(book:string,chapter:string,count:number):Promise<void>;
   enqueue(book: string, ids?: string[]): Promise<Job[]>;

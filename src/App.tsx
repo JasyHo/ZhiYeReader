@@ -196,7 +196,8 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
 }
 
 export function App() {
-  const [books,setBooks]=useState<Book[]>([]);
+  const [knownBooks,setKnownBooks]=useState<Book[]>([]);
+  const books=knownBooks.filter(book=>book.shelved);
   const [ready,setReady]=useState(false);
   const [page,setPage]=useState<Page>('shelf');
   const [detail,setDetail]=useState<string|null>(null);
@@ -222,7 +223,7 @@ export function App() {
   const [message,setMessage]=useState('');
   const [counter,setCounter]=useState(0);
   const report=useState(()=> (text:string)=>{setMessage(text);setCounter(value=>value+1);})[0];
-  const reload=useState(()=>()=>void api.books().then(rows=>{setBooks(rows);setReady(true);}).catch(error=>{setReady(true);report(errorText(error));}))[0];
+  const reload=useState(()=>()=>void api.books(true).then(rows=>{setKnownBooks(rows);setReady(true);}).catch(error=>{setReady(true);report(errorText(error));}))[0];
 
   const reloadCollections=useState(()=>()=>void api.collections().then(setCollections).catch(error=>report(errorText(error))))[0];
   useEffect(reload,[reload]);
@@ -267,6 +268,9 @@ export function App() {
   const done=(id:string,existing:boolean)=>{
     setImportUrl(null);setSourcePreview(null);setPage('shelf');setDetail(id);reload();report(existing?'已合并到书架中的图书':'已加入书架');
   };
+  const openedPreview=(id:string)=>{
+    setImportUrl(null);setSourcePreview(null);setDetail(id);reload();
+  };
   const active=books.filter(book=>book.last_read).sort((a,b)=>(b.last_read??0)-(a.last_read??0))[0]??books[0];
   const term=query.trim().toLocaleLowerCase();
   const matches=books.filter(book=>!term||[book.title,book.author,book.categories].some(word=>word.toLocaleLowerCase().includes(term)));
@@ -276,7 +280,7 @@ export function App() {
   const tags=Array.from(new Set(books.map(book=>book.categories).filter(Boolean)));
   const found=matches.filter(book=>(!tag||book.categories===tag)&&(!origin||book.source===origin));
 
-  const opened=tabIds.map(id=>({id,title:books.find(book=>book.id===id)?.title??'正在打开的图书'}));
+  const opened=tabIds.map(id=>({id,title:knownBooks.find(book=>book.id===id)?.title??'正在打开的图书'}));
 
   if (reading) return <>
     <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
@@ -308,7 +312,7 @@ export function App() {
       <div className="screen" key={detail??page}>
       {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
         deleted={()=>{setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();}}
-        read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections}/>:
+        read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections} shelfChanged={reload}/>:
       page==='shelf'?<section className="content shelf-page">
         <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>{!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}</div>
         {!term&&!selectedCollection&&<div className="continue-feature">
@@ -349,7 +353,7 @@ export function App() {
       </div>
     </main>
     {manageCollections&&<CollectionManager items={collections} changed={setCollections} close={()=>setManageCollections(false)}/>}
-    {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done}
+    {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done} opened={openedPreview}
       batchDone={()=>{setPage('shelf');setDetail(null);setCollectionId('');setFilter('all');setQuery('');reload();}}/>}
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
   </div>;

@@ -14,7 +14,7 @@ function ChapterComparisonList({title,chapters}:{title:string;chapters:string[]}
   </details>;
 }
 
-export function BookPage({id,back,deleted,read,report,collections,collectionsChanged,tocOrder,changeTocOrder}:{tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;id:string;back:()=>void;deleted:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void}) {
+export function BookPage({id,back,deleted,read,report,collections,collectionsChanged,shelfChanged,tocOrder,changeTocOrder}:{tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;id:string;back:()=>void;deleted:()=>void;read:(id?:string)=>void;report:(message:string)=>void;collections:Collection[];collectionsChanged:(items:Collection[])=>void;shelfChanged:()=>void}) {
   const [detail,setDetail]=useState<Detail>();
   const [error,setError]=useState('');
   const [query,setQuery]=useState('');
@@ -89,6 +89,12 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
         <p className="muted">已读 {book.read_count} / {book.total} 章</p>
         <div className="actions">
           <button className="primary" onClick={()=>read()}><BookOpen size={18}/>{book.chapter_id?'继续阅读':'开始阅读'}</button>
+          <button className={book.shelved?'danger':'secondary'} disabled={busy}
+            title={book.shelved?'移出后保留阅读进度、书签和离线章节':undefined}
+            onClick={()=>void perform(()=>api.setShelfMembership(id,!book.shelved),()=>{
+              shelfChanged();
+              return book.shelved?'已移出书架，阅读记录仍保留':'已加入书架';
+            })}>{book.shelved?'移出书架':'加入书架'}</button>
           {book.source==='web'&&<>
             <button className="secondary" disabled={busy||book.saved===book.total} onClick={()=>void perform(()=>api.enqueue(id),()=> '待下载章节已加入队列')}><Download size={17}/>下载剩余章节</button>
             <button className="secondary" disabled={busy} onClick={()=>void perform(()=>api.refresh(id),count=>count?'新增 '+count+' 章':'目录已是最新')}><RefreshCw size={17}/>检查更新</button>
@@ -97,12 +103,12 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
       </div>
     </div>
     <div className="book-tools">
-      <button className="plain" onClick={()=>setCollectionDialog(true)}>加入书单</button>
+      {Boolean(book.shelved)&&<button className="plain" onClick={()=>setCollectionDialog(true)}>加入书单</button>}
       {collections.filter(item=>item.bookIds.includes(id)).map(item=><span className="collection-chip" key={item.id}>{item.name}</span>)}
       <label>阅读状态<select value={book.state} onChange={event=>void perform(()=>api.updateBook(id,{state:event.target.value as typeof book.state}))}>
         <option value="reading">在读</option><option value="later">待读</option><option value="finished">已读完</option>
       </select></label>
-      <button className="plain" onClick={()=>void perform(()=>api.updateBook(id,{pinned:book.pinned?0:1}))}>{book.pinned?'取消置顶':'置顶'}</button>
+      {Boolean(book.shelved)&&<button className="plain" onClick={()=>void perform(()=>api.updateBook(id,{pinned:book.pinned?0:1}))}>{book.pinned?'取消置顶':'置顶'}</button>}
       <button className="plain" onClick={()=>{setTitle(book.title);setAuthor(book.author);setTag(book.categories);setDescription(synopsis);setCoverFile(undefined);setError('');setEdit(true);}}><Pencil size={15}/>编辑书籍</button>
       {book.source==='web'&&(!synopsis||!book.has_cover)&&<button className="plain" disabled={busy}
         onClick={()=>void perform(()=>api.fillBookMetadata(id),added=>added?'已补充书籍资料':'该书源没有提供更多可用资料')}>补全书籍资料</button>}
