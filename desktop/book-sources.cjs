@@ -6,7 +6,7 @@ const { pageContext,rows,field,paragraphs,templateValues }=require('./source-rul
 const {javascript,bindingExpression,scriptNeeded,scriptRestriction,withScript}=require('./legado-script.cjs');
 const { coverAddress,descriptionText }=require('./book-metadata.cjs');
 const { wordCount,updateTime,chapterMetadata }=require('./chapter-metadata.cjs');
-const {updatedHealth,healthPriority}=require('./source-health.cjs');
+const {updatedHealth,healthPriority,unusableReason}=require('./source-health.cjs');
 
 const { inspectWebsite } = require('./website-source.cjs');
 const { decodeSources, sourceList, readSourceLink, SOURCE_BATCH_LIMIT } = require('./source-link.cjs');
@@ -389,10 +389,12 @@ class SourceRegistry {
 
   summary() {
     const checks=this.library.getSetting('source-tests',{});
-    return this.entries().map(item=>({id:item.id,name:item.definition.bookSourceName,url:item.definition.bookSourceUrl,
+    return this.entries().map(item=>{
+      const warning=compatibility(item.definition),checked=checks[item.id]??null,health=this.library.getSetting('source-health:'+item.id,null);
+      return {id:item.id,name:item.definition.bookSourceName,url:item.definition.bookSourceUrl,
       group:item.definition.bookSourceGroup??'',builtin:Boolean(item.builtin),enabled:item.enabled,
-      warning:compatibility(item.definition),adapted:usesZhenhunAdapter(item.definition),scripted:scriptNeeded(usableSource(item.definition)),searchable:!catalogOnly(item.definition),checked:checks[item.id]??null,
-      health:this.library.getSetting('source-health:'+item.id,null)}));
+      warning,adapted:usesZhenhunAdapter(item.definition),scripted:scriptNeeded(usableSource(item.definition)),searchable:!catalogOnly(item.definition),checked,
+      health,unusableReason:unusableReason(warning,checked,health)};});
   }
 
   one(id,requireEnabled=false) {
@@ -445,6 +447,10 @@ class SourceRegistry {
     const warning=compatibility(entry.definition);
     if(enabled&&warning)throw new Error(warning);
     return this.setEnabled([id],enabled).items;
+  }
+
+  disableUnusable() {
+    return this.setEnabled(this.summary().filter(item=>item.enabled&&item.unusableReason).map(item=>item.id),false);
   }
 
   setEnabled(ids,enabled) {
@@ -536,7 +542,7 @@ class SourceRegistry {
     return result.filter(Boolean);
   }
 
-  async test(id,key) {
+  async test(id,key,options={}) {
     const entry=this.one(id);
     const keyword=String(key??'').trim().slice(0,120);
     const onlyCatalog = catalogOnly(entry.definition);
@@ -544,32 +550,35 @@ class SourceRegistry {
     const stages=[];
     let title='';
     let stage='规则兼容性';
+    let inconclusive=false;
+    const signal=AbortSignal.timeout(options.timeout??25000);
+    const fetchPage=(url,spec={})=>{signal.throwIfAborted();return this.fetchPage(url,{...spec,signal});};
     try {
       const warning=compatibility(entry.definition);
       if(warning)throw new Error(warning);
       stage=onlyCatalog?'目录':'搜索';
       let candidate = { url: entry.definition.zhiyeGenerated?.sampleUrl };
       if (!onlyCatalog) {
-        const results = await searchSource(entry, keyword, 1, this.fetchPage);
-        if (!results.length) throw new Error('没有匹配结果，请换一本该书源有收录的书。');
+        const results = await searchSource(entry, keyword, 1, fetchPage);
+        if (!results.length) {inconclusive=true;throw new Error('没有匹配结果，请换一本该书源有收录的书。');}
         const normalized = comparable(keyword);
         candidate = results.find(item=>comparable(item.title)===normalized) ??
           results.find(item=>[item.title,item.author].some(value=>normalized&&comparable(value).includes(normalized)));
-        if (!candidate) throw new Error('站点返回 '+results.length+' 条结果，但书名和作者都没有匹配测试词。');
+        if (!candidate) {inconclusive=true;throw new Error('站点返回 '+results.length+' 条结果，但书名和作者都没有匹配测试词。');}
         stages.push({stage,ok:true,detail:results.length+' 条结果'});
       } else if (inputUrl(candidate.url).origin !== inputUrl(entry.definition.bookSourceUrl).origin) {
         throw new Error('样例目录与书源网址需要使用同一站点。');
       }
       stage='目录';
-      const manifest=await sourceCatalog(entry,candidate,this.fetchPage);
+      const manifest=await sourceCatalog(entry,candidate,fetchPage);
       title=manifest.title;
       stages.push({stage,ok:true,detail:manifest.chapters.length+' 章'});
       stage='正文';
-      const item=await sourceChapter(entry,manifest.chapters[0].url,this.fetchPage,manifest.chapters[1]?.url);
+      const item=await sourceChapter(entry,manifest.chapters[0].url,fetchPage,manifest.chapters[1]?.url);
       if(!item.paragraphs.length)throw new Error('没有可读正文。');
       stages.push({stage,ok:true,detail:item.paragraphs.length+' 段'+(item.generic?'（通用正文规则）':'')});
     } catch(error) {stages.push({stage,ok:false,detail:message(error)});}
-    const report={when:Date.now(),title,stages,ok:stages.length===(onlyCatalog?2:3)&&stages.every(item=>item.ok)};
+    const report={when:Date.now(),title,stages,inconclusive,ok:stages.length===(onlyCatalog?2:3)&&stages.every(item=>item.ok)};
     const tests=this.library.getSetting('source-tests',{});
     const current=this.entries().find(item=>item.id===id);
     if(current&&JSON.stringify(current.definition)===JSON.stringify(entry.definition)) {

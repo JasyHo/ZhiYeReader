@@ -220,6 +220,7 @@ function handlers() {
     },
     sourceEnabled: (id,enabled) => sourceRegistry.toggle(id,enabled),
     setSourcesEnabled: (ids,enabled) => sourceRegistry.setEnabled(ids,enabled),
+    disableUnusableSources: () => sourceRegistry.disableUnusable(),
     deleteSources: ids => sourceRegistry.remove(ids),
     restoreBuiltinSource: () => sourceRegistry.restoreBuiltin(),
     testSource: (id,key) => sourceRegistry.test(id,key),

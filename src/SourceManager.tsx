@@ -98,6 +98,15 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
     } catch(error){setProblem(errorText(error));}
     finally {setBusy(false);}
   }
+  async function disableUnusable() {
+    setBusy(true);setProblem('');
+    try {
+      const result=await api.disableUnusableSources();
+      setSources(result.items);
+      report('已停用 '+result.changed+' 个不可用书源');
+    } catch(error){setProblem(errorText(error));}
+    finally {setBusy(false);}
+  }
   async function removeSelected() {
     setBusy(true);setProblem('');
     const ids=deleting.map(item=>item.id);
@@ -143,6 +152,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
   const term=query.trim().toLowerCase();
   const list=sources.filter(item=>[item.name,item.group,item.url].some(value=>String(value).toLowerCase().includes(term)));
   const selected=sources.filter(item=>selection.has(item.id));
+  const unusable=sources.filter(item=>item.enabled&&item.unusableReason);
   const allSelected=list.length>0&&list.every(item=>selection.has(item.id));
   const pageSize=40;
   const pages=Math.max(1,Math.ceil(list.length/pageSize));
@@ -156,11 +166,13 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
       <button className="secondary" disabled={busy} onClick={()=>add(true)}><FileJson size={16}/>粘贴 JSON</button>
       <button className="secondary" disabled={busy} onClick={()=>{setLink('');setLinkFilter('');setProblem('');setImported(null);setLinkDialog(true);}}><Link2 size={16}/>链接导入</button>
       <button className="secondary" disabled={busy||!sources.length} onClick={()=>void saveFile()}><Download size={16}/>导出全部</button>
+      <button className="secondary" disabled={busy||!unusable.length} onClick={()=>void disableUnusable()}>一键停用不可用书源{unusable.length?'（'+unusable.length+'）':''}</button>
       {loaded&&!sources.some(item=>item.builtin)&&<button className="secondary" disabled={busy} onClick={()=>void restoreBuiltin()}>恢复内置书源</button>}
     </div><div className="actions source-filter">
       <button className="secondary" disabled={busy||!list.length} onClick={()=>setSelection(new Set(allSelected?[]:list.map(item=>item.id)))}>{allSelected?'取消全选':term?'全选筛选结果':'全选书源'}</button>
       <input aria-label="筛选书源" type="search" placeholder="名称、分组或地址" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);setSelection(new Set());}}/>
     </div></div>
+    <p className="muted">一键停用依据最近 7 天的失败测试、连续 3 次搜索失败及不兼容规则。未命中测试书名的来源可换词重测。</p>
     {!!selected.length&&<div className="source-selection">
       <span className="muted" aria-live="polite">已选 {selected.length} 个</span>
       <div className="actions">
@@ -183,6 +195,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
           {item.adapted&&<p className="muted">使用纸页适配规则</p>}
           {item.scripted&&!item.warning&&<p className="muted">包含 JavaScript 规则</p>}
           {item.warning&&<p className="source-warning">{item.warning}</p>}
+          {item.unusableReason&&!item.warning&&<p className="source-warning">{item.unusableReason}</p>}
           {item.health&&<p className={item.health.consecutiveFailures>=3?'source-warning':'muted'}>搜索成功 {item.health.successes} / {item.health.attempts} · 平均 {(item.health.averageMs/1000).toFixed(1)} 秒{item.health.consecutiveFailures?' · 连续失败 '+item.health.consecutiveFailures+' 次':''}{item.health.lastSuccess?' · 最近成功 '+new Date(item.health.lastSuccess).toLocaleString('zh-CN'):''}</p>}
           {item.checked&&<p className="muted">{item.checked.ok?(item.searchable?'搜索、目录、正文已通过':'目录、正文已通过'):'上次测试有失败项'} · {new Date(item.checked.when).toLocaleString('zh-CN')}</p>}
           </div>
@@ -231,7 +244,7 @@ export function SourceManager({report}:{report:(text:string)=>void}) {
         <div className="dialog-actions"><button className="primary" disabled={busy||(testing.searchable&&!keyword.trim())}>{busy?'正在测试…':'开始测试'}</button></div>
       </form>
       {problem&&<p className="error" role="alert">{problem}</p>}
-      {test&&<div className="source-test-status" role="status"><h3>{test.ok?'完整测试通过':'测试未通过'}</h3>
+      {test&&<div className="source-test-status" role="status"><h3>{test.ok?'完整测试通过':test.inconclusive?'未命中测试词，请换词重测':'测试未通过'}</h3>
         {test.title&&<p>{test.title}</p>}<ol>{test.stages.map(item=><li key={item.stage}>{item.stage} · {item.ok?'通过':'失败'} · {item.detail}</li>)}</ol>
         {test.ok&&!testing.enabled&&<button className="secondary" type="button" disabled={busy} onClick={()=>void toggle(testing,true)}>启用此书源</button>}
       </div>}

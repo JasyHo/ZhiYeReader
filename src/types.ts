@@ -1,8 +1,8 @@
 import type { ReadingScript } from '../shared/chinese.mjs';
 
-export type SourceTest = {when:number;title:string;ok:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
+export type SourceTest = {when:number;title:string;ok:boolean;inconclusive?:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
 export type SourceHealth={attempts:number;successes:number;consecutiveFailures:number;averageMs:number;lastAttempt:number;lastSuccess:number|null};
-export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;scripted:boolean;warning:string;checked:SourceTest|null;health:SourceHealth|null};
+export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;scripted:boolean;warning:string;unusableReason:string;checked:SourceTest|null;health:SourceHealth|null};
 export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;description?:string;coverUrl?:string;url:string;request?:string;sourceId:string;sourceName:string};
 export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[];state?:'queued'|'searching'|'done'|'failed'|'stopped';elapsedMs?:number;health?:SourceHealth};
 export type OnlineSearchUpdate = {requestId:string}&({type:'start';sources:SearchSourceResult[]}|{type:'source';result:SearchSourceResult}|{type:'done';cancelled:boolean});
@@ -50,6 +50,7 @@ interface ReaderApi {
   exportSources(id?:string):Promise<string|null>;
   sourceEnabled(id:string,enabled:boolean):Promise<SourceItem[]>;
   setSourcesEnabled(ids:string[],enabled:boolean):Promise<SourceChange>;
+  disableUnusableSources():Promise<SourceChange>;
   deleteSources(ids:string[]):Promise<SourceChange>;
   restoreBuiltinSource():Promise<SourceItem[]>;
   testSource(id:string,key:string):Promise<SourceTest>;

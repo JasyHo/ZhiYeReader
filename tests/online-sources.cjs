@@ -94,6 +94,31 @@ async function run() {
   await buttons('确认删除',modal('删除书源')).click();
   await shown(page.getByRole('heading',{name:'没有匹配的书源'}));
   console.log('PASS 筛选后跨页全选、独立勾选、批量启停、取消删除、批量删除、单条删除和恢复内置书源');
+  const auditIds=await page.evaluate(async ({css,origin})=>{
+    const api=window.readerApi;
+    const definitions=['目录失败','未命中','未测试'].map(name=>({...css,
+      bookSourceName:'停用验收 '+name,bookSourceUrl:origin+'/audit/'+encodeURIComponent(name),
+      searchUrl:origin+'/css/search?q={{key}}',
+      ruleToc:{...css.ruleToc,chapterList:'.missing-directory'}
+    }));
+    const result=await api.saveSources(JSON.stringify(definitions),null);
+    const ids=result.items.filter(item=>item.name.startsWith('停用验收')).map(item=>item.id);
+    await api.testSource(result.items.find(item=>item.name==='停用验收 目录失败').id,'海边');
+    await api.testSource(result.items.find(item=>item.name==='停用验收 未命中').id,'无此作品');
+    return ids;
+  },{css,origin});
+  await nav('书架').click();
+  await nav('书源管理').click();
+  await filter.fill('停用验收');
+  await shown(page.getByText(/目录测试失败/u));
+  await page.getByRole('button',{name:'一键停用不可用书源（1）',exact:true}).click();
+  await shown(page.getByText('已停用 1 个不可用书源',{exact:true}));
+  assert.equal(await page.getByRole('checkbox',{name:'启用 停用验收 目录失败',exact:true}).isChecked(),false);
+  assert.equal(await page.getByRole('checkbox',{name:'启用 停用验收 未命中',exact:true}).isChecked(),true);
+  assert.equal(await page.getByRole('checkbox',{name:'启用 停用验收 未测试',exact:true}).isChecked(),true);
+  await page.screenshot({path:join(root,'test-results','disable-unusable-sources.png')});
+  await page.evaluate(ids=>window.readerApi.deleteSources(ids),auditIds);
+  console.log('PASS 一键停用已确认目录失败书源，保留未命中与未测试书源，可手动恢复启用');
   await nav('在线搜书').click();
   await page.getByRole('searchbox',{name:'书名或作者'}).fill('纸上航线');
   await buttons('搜索网页').click();
