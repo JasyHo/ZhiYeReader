@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification, clipboard } = require('electron');
 const { join, basename } = require('node:path');
 const { readFile, writeFile, stat, mkdir } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
@@ -249,7 +249,8 @@ function handlers() {
     saveStyle: (id, style) => library.putStyle(id, style),
     search: (book, term) => library.find(book, term),
     marks: book => library.marks(book),
-    addMark: (book, chapter, paragraph, note) => library.addMark(book, chapter, paragraph, note),
+    addMark: (book, chapter, paragraph, note, quote) => library.addMark(book, chapter, paragraph, note, quote),
+    copyText: text => clipboard.writeText(String(text).slice(0,500000)),
     deleteMark: (book, id) => {
       library.run('DELETE FROM marks WHERE book_id=? AND id=?', book, id);
       return library.marks(book);

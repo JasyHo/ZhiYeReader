@@ -2,10 +2,11 @@ import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSP
 import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
+import {ContextMenu,type MenuAction} from './ContextMenu';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
 import {findOccurrences} from '../shared/find-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
-import { api, defaultStyle, errorText, type Anchor, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder } from './types';
+import { api, defaultStyle, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder } from './types';
 
 type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
@@ -40,6 +41,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const [marks,setMarks]=useState<Mark[]>([]);
   const [markAnchor,setMarkAnchor]=useState<Anchor|null>(null);
   const [note,setNote]=useState('');
+  const [markQuote,setMarkQuote]=useState('');
+  const [context,setContext]=useState<{x:number;y:number;paragraph?:number;quote?:string;chapter?:Chapter}|null>(null);
   const [speaking,setSpeaking]=useState(false);
   const [autoScroll,setAutoScroll]=useState(false);
   const [problem,setProblem]=useState('');
@@ -380,8 +383,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const addMark=async()=>{
     if (!chapter || !markAnchor) return;
     try {
-      setMarks(await api.addMark(bookId,chapter.id,markAnchor.paragraph,note));
-      setMarkAnchor(null);setNote('');report('已保存书签');
+      setMarks(await api.addMark(bookId,chapter.id,markAnchor.paragraph,note,markQuote));
+      setMarkAnchor(null);setMarkQuote('');setNote('');report('已保存书签');
     } catch(error) {report(errorText(error));}
   };
 
@@ -404,6 +407,18 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   };
 
   const rows=detail?.chapters ?? [];
+  function downloadChapters(ids:string[]) {
+    if(!ids.length){report('所选章节已离线');return;}
+    void api.enqueue(bookId,ids).then(()=>report('已加入下载队列')).catch(error=>report(errorText(error)));
+  }
+  const contextActions:MenuAction[]=context?.chapter?[
+    {label:'下载本章',disabled:!context.chapter.url||context.chapter.state==='ready',run:()=>downloadChapters([context.chapter!.id])},
+    {label:'从本章往后下载',disabled:detail?.book.source!=='web',run:()=>downloadChapters(rows.slice(rows.findIndex(row=>row.id===context.chapter!.id)).filter(row=>row.url&&row.state!=='ready').map(row=>row.id))},
+    {label:context.chapter.read_at?'标记为未读':'标记为已读',run:()=>void markChapter(context.chapter!.id,!context.chapter!.read_at)}
+  ]:context?[
+    {label:'复制选中文字',disabled:!context.quote,run:()=>void api.copyText(context.quote??'').catch(error=>report(errorText(error)))},
+    {label:context.quote?'添加笔记':'添加书签',run:()=>{setAutoScroll(false);setMarkAnchor({paragraph:context.paragraph??0,offset:0,percent:stableAnchor.current.percent});setMarkQuote(context.quote??'');setNote('');}}
+  ]:[];
   const tocRows=panel==='toc'?rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)):[];
   if(tocOrder==='desc')tocRows.reverse();
   const index=rows.findIndex(item=>item.id===active);
@@ -441,7 +456,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
             {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
             {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{chapter.updated_at.replace('T',' ').replace(/Z$/u,' UTC')}</span>}
           </div>
-          {shown.map((line,i)=><p key={i} data-paragraph={i}>{highlightLine(line,i)}</p>)}
+          {shown.map((line,i)=><p key={i} data-paragraph={i} onContextMenu={event=>{
+            event.preventDefault();setAutoScroll(false);
+            const selection=window.getSelection(),anchor=selection?.anchorNode;
+            const article=event.currentTarget.closest('article');
+            const quote=anchor&&article?.contains(anchor)?selection?.toString().trim()??'':'';
+            const start=selection?.rangeCount?selection.getRangeAt(0).startContainer.parentElement?.closest<HTMLElement>('[data-paragraph]'):null;
+            setContext({x:event.clientX,y:event.clientY,paragraph:quote&&start?Number(start.dataset.paragraph):i,quote});
+          }}>{highlightLine(line,i)}</p>)}
           <div className="chapter-end">
             <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
             <button className="secondary" aria-pressed={Boolean(rows[index]?.read_at)}
@@ -460,7 +482,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
             <button className="secondary locate-chapter" onClick={locateChapter}><LocateFixed size={15}/>定位当前章</button>
           </div>
           <div className="reader-toc" ref={tocList}>{tocRows.map(item=>
-            <button key={item.id} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)}>
+            <button key={item.id} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)} onContextMenu={event=>{event.preventDefault();setContext({x:event.clientX,y:event.clientY,chapter:item});}}>
               <span className="reader-toc-title">{displayChinese(item.title,style.script)}{item.read_at&&<small className="toc-read">已读</small>}</span>
               <small className="chapter-word-count" title={item.word_count===null?'下载后统计字数':'正文字数（不含空白）'}>{item.word_count===null?'—':item.word_count+'字'}</small>
               <span className="chapter-cache" role="img" aria-label={item.state==='ready'?'已下载':'未下载'} title={item.state==='ready'?'已下载，可离线阅读':item.state==='failed'?'下载失败，点击章节重试':'未下载，打开章节时下载'}>
@@ -501,8 +523,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
       <div className="reading-progress"><small>目录 {index>=0?index+1:0} / {rows.length}</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
       <button className="reader-action" disabled={index<0||index+1>=rows.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
-    {markAnchor&&<Dialog title="添加书签" close={()=>setMarkAnchor(null)}>
-      <p className="muted">{chapter?.paragraphs?.[markAnchor.paragraph]}</p>
+    {context&&<ContextMenu x={context.x} y={context.y} actions={contextActions} close={()=>setContext(null)}/>}
+    {markAnchor&&<Dialog title="添加书签" close={()=>{setMarkAnchor(null);setMarkQuote('');}}>
+      <p className="muted">{markQuote||chapter?.paragraphs?.[markAnchor.paragraph]}</p>
       <label className="stack">笔记（可选）<textarea value={note} rows={3} onChange={event=>setNote(event.target.value)}/></label>
       <div className="dialog-actions"><button className="primary" onClick={()=>void addMark()}>保存书签</button></div>
     </Dialog>}

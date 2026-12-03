@@ -90,7 +90,8 @@ interface ReaderApi {
   saveStyle(book: string | null, style: Style | null): Promise<SavedStyle>;
   search(book: string, term: string): Promise<Match[]>;
   marks(book: string): Promise<Mark[]>;
-  addMark(book: string, chapter: string, paragraph: number, note: string): Promise<Mark[]>;
+  addMark(book: string, chapter: string, paragraph: number, note: string,quote?:string): Promise<Mark[]>;
+  copyText(text:string):Promise<void>;
   deleteMark(book: string, mark: string): Promise<Mark[]>;
   readTime(book: string, seconds: number): Promise<void>;
   backup(): Promise<string | null>;

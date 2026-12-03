@@ -156,6 +156,25 @@ async function run() {
   await visible(page.locator('.chapter-metadata').getByText('测试长篇',{exact:true}));
   assert.match(await page.locator('.chapter-metadata [title="正文字数（不含空白）"]').innerText(),/^\d+字$/u);
   assert.equal(await page.locator('.chapter-metadata [title="章节更新时间"]').count(),0);
+  await electron.evaluate(async({clipboard})=>{global.__originalClipboardText=await clipboard.readText();global.__clipboardSaved=true;const write=clipboard.writeText.bind(clipboard);clipboard.writeText=async text=>{await write(text);global.__copiedText=text;};});
+  async function selectQuote() {
+    await page.locator('[data-paragraph="0"]').evaluate(el=>{
+      const node=el.firstChild,offset=node.textContent.indexOf('钥匙'),range=document.createRange();
+      range.setStart(node,offset);range.setEnd(node,offset+2);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);
+      el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:400,clientY:300}));
+    });
+  }
+  await selectQuote();await page.getByRole('menuitem',{name:'复制选中文字',exact:true}).click();
+  await waitFor(async()=>await electron.evaluate(()=>global.__copiedText==='钥匙'),'native clipboard write receives selection');
+  await electron.evaluate(async({clipboard})=>{await clipboard.writeText(global.__originalClipboardText);global.__clipboardSaved=false;});
+  await selectQuote();await page.getByRole('menuitem',{name:'添加笔记',exact:true}).click();
+  let quoteDialog=page.getByRole('dialog',{name:'添加书签'});
+  await visible(quoteDialog.getByText('钥匙',{exact:true}));
+  await quoteDialog.getByRole('textbox',{name:'笔记（可选）'}).fill('右键选文笔记');await button('保存书签',quoteDialog).click();
+  assert.equal(await page.evaluate(async()=>{
+    const book=(await window.readerApi.books()).find(row=>row.title==='测试长篇'),marks=await window.readerApi.marks(book.id),mark=marks.find(row=>row.note==='右键选文笔记');
+    const quote=mark.quote;await window.readerApi.deleteMark(book.id,mark.id);return quote;
+  }),'钥匙');
   await page.locator('.reader-scroll').evaluate(el=>{el.scrollTop=el.scrollHeight*0.35;});
   await wait(210);
   const before=await selectedParagraph();
@@ -246,6 +265,12 @@ async function run() {
   await order.selectOption('asc');
   assert.match(await page.locator('.reader-toc button').first().innerText(),/第一章/u);
   await page.getByRole('searchbox',{name:'搜索章节'}).fill('信纸');
+  await page.locator('.reader-toc button').first().click({button:'right'});
+  await page.getByRole('menuitem',{name:'标记为已读',exact:true}).click();
+  await visible(page.locator('.reader-toc .toc-read'));
+  await page.locator('.reader-toc button').first().click({button:'right'});
+  await page.getByRole('menuitem',{name:'标记为未读',exact:true}).click();
+  await waitFor(async()=>await page.locator('.reader-toc .toc-read').count()===0,'context marks chapter unread');
   await page.locator('.reader-toc button').first().click();
   await visible(page.locator('.reader-article h1').getByText('第二章 信纸'));
   await visible(page.getByRole('complementary',{name:'目录面板'}));
@@ -422,6 +447,16 @@ async function run() {
   await toc.locator('.reader-toc button').filter({hasText:'第1章 雾中的来信'}).click();
   await visible(page.locator('.reader-article h1').getByText('第1章 雾中的来信'));
   log('预加载开关和数量、仅取后续两章、缓存直接换章、失败不打断阅读与重试');
+  web.state.count=12;
+  await page.evaluate(async()=>{const book=(await window.readerApi.books()).find(row=>row.title==='离线演示小说');await window.readerApi.refresh(book.id);});
+  const eleventh=toc.locator('.reader-toc button').filter({hasText:'第11章 雾中的来信'});await visible(eleventh);
+  await eleventh.click({button:'right'});await page.getByRole('menuitem',{name:'下载本章',exact:true}).click();
+  await visible(eleventh.getByRole('img',{name:'已下载',exact:true}));
+  const twelfth=toc.locator('.reader-toc button').filter({hasText:'第12章 雾中的来信'});
+  await twelfth.click({button:'right'});await page.getByRole('menuitem',{name:'从本章往后下载',exact:true}).click();
+  await visible(twelfth.getByRole('img',{name:'已下载',exact:true}));
+  await visible(page.locator('.reader-article h1').getByText('第1章 雾中的来信'));
+  log('正文右键复制与选文笔记、目录右键已读切换、下载本章和后续章节');
   await leaveReader();
   await button('设置',page.getByRole('navigation',{name:'主导航'})).click();
   log('目录字数、空心圆与下载勾选、下载失败重试、后台下载刷新、点击换章保持展开');
@@ -721,6 +756,7 @@ run().catch(async error=>{
   if(page) await page.screenshot({path:join(outputs,'desktop-failure.png')}).catch(()=>{});
   process.exitCode=1;
 }).finally(async()=>{
+  if(electron)await electron.evaluate(async({clipboard})=>{if(global.__clipboardSaved)await clipboard.writeText(global.__originalClipboardText);}).catch(()=>{});
   if(electron) await electron.close().catch(()=>{});
   await web.stop();
   if(scratch) await rm(scratch,{recursive:true,force:true}).catch(()=>{});

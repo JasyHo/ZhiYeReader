@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const methods = [
   'books','collections','saveCollection','deleteCollection','setBookCollections','workspaceTabs','saveWorkspaceTabs','setRead','discover','autoCheck','setAutoCheck','detail','deleteBook','sample','updateBook','bookCover','fillBookMetadata','choose','chooseFolder','importPicked','releaseBatch','importFile','previewFile','previewWeb','commit',
   'chapter','preload','enqueue','jobs','jobAction','refresh','addEdition','switchEdition','clearDownloads',
-  'progress','style','saveStyle','search','marks','addMark','deleteMark','readTime',
+  'progress','style','saveStyle','search','marks','addMark','deleteMark','readTime','copyText',
   'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','startOnlineSearch','cancelOnlineSearch','previewSource',
   'backup','restore','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];

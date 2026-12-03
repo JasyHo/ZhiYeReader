@@ -324,6 +324,9 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader-highlight.current-hit { outline:2px solid var(--read-muted); outline-offset:1px; }
 .reader-find-nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
 .reader-find-nav > span { width:100%; color:var(--read-muted); }
+.reader-context-menu { position:fixed; z-index:20; width:min(240px,calc(100vw - 16px)); padding:5px; background:var(--read-bg); color:var(--read-ink); border:1px solid var(--read-border); border-radius:8px; box-shadow:0 8px 28px #18212e35; max-height:calc(100vh - 16px); overflow:auto; }
+.reader-context-menu > button { display:block; width:100%; padding:9px 12px; text-align:left; background:transparent; border-radius:5px; font-size:13px; }
+.reader-context-menu > button:hover:not(:disabled),.reader-context-menu > button:focus-visible { background:var(--read-control); outline:none; }
 .chapter-end { display: flex; gap: 8px; margin: 25px 0 0; padding: 15px 0 0; border-top: 1px solid var(--read-border); }
 .reader-message { padding: 40px 20px; text-align: center; color: var(--read-muted); }
 .reader-message button { margin-top: 10px; }

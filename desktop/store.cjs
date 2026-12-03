@@ -386,11 +386,12 @@ class Library {
     return this.all('SELECT m.*,c.title FROM marks m JOIN chapters c ON c.id=m.chapter_id WHERE m.book_id=? ORDER BY m.created DESC', book);
   }
 
-  addMark(book, chapter, paragraph, note) {
+  addMark(book, chapter, paragraph, note, selectedQuote) {
     const row = this.get('SELECT body FROM chapters WHERE id=? AND book_id=?', chapter, book);
     const body = row?.body && JSON.parse(row.body);
     if (!body?.[paragraph]) throw new Error('请在可读正文中添加书签。');
-    this.run('INSERT INTO marks VALUES(?,?,?,?,?,?,?)', randomUUID(), book, chapter, paragraph, body[paragraph].slice(0,180), String(note || '').slice(0,1000), Date.now());
+    const quote=typeof selectedQuote==='string'&&selectedQuote.trim()?selectedQuote.trim().slice(0,500):body[paragraph].slice(0,180);
+    this.run('INSERT INTO marks VALUES(?,?,?,?,?,?,?)', randomUUID(), book, chapter, paragraph, quote, String(note || '').slice(0,1000), Date.now());
     return this.marks(book);
   }
 
