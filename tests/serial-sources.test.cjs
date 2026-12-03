@@ -7,6 +7,18 @@ const { pageContext, rows, field, paragraphs } = require('../desktop/source-rule
 
 const host = 'https://serial.example.org';
 
+test('目录列表的末尾 @a 按子元素解析，属性和正文提取照常工作',()=>{
+  const page=pageContext('<div class="accordion-item"><h3><a href="/chapter/1">序章</a></h3><a href="/chapter/2">第一章</a></div>');
+  try {
+    const chapters=rows(page.root,'.accordion-item@a');
+    assert.equal(chapters.length,2);
+    assert.equal(field(chapters[0],'text'),'序章');
+    assert.equal(field(chapters[0],'href'),'/chapter/1');
+    assert.deepEqual(rows(page.root,'.accordion-item@a@href'),['/chapter/1','/chapter/2']);
+    assert.deepEqual(paragraphs(page.root,'.accordion-item@html##{{h3@text}}'),['第一章']);
+  } finally {page.close();}
+});
+
 test('书源替换规则遇到零宽匹配时正常结束，并保留 Unicode 与捕获组', () => {
   const page = pageContext('<section><a class="tag">剧情</a><a class="tag">🌊冒险</a></section>');
   try {

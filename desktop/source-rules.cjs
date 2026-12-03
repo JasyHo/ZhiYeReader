@@ -112,7 +112,7 @@ function css(root,rule,mode) {
   let selector=rule.replace(/^(?:@css:\s*|@@\s*)/iu,'');
   let field='';
   const terminal=selector.match(/^(.*?)\s*@([a-zA-Z][\w:-]*)$/u);
-  if(terminal&&attr.test(terminal[2])) [,selector,field]=terminal;
+  if(terminal&&attr.test(terminal[2])&&(mode!=='rows'||/^(?:text|textNodes|ownText|html|all|href|src|content|value|data-[\w-]+)$/u.test(terminal[2]))) [,selector,field]=terminal;
   if(mode!=='rows'&&!field&&/^(?:text|textNodes|ownText|html|outerHtml|all|href|src|content|value|data-[\w-]+)$/u.test(selector)) {
     field=selector;selector='';
   }
@@ -212,6 +212,11 @@ function ruleValues(root,value,mode,script) {
   if(rule.length>16384)throw new Error('单条解析规则过长。');
   if(javascript.test(rule))return scriptValues(root,rule,mode,script);
   if(/\{\{[\s\S]*?\}\}/u.test(rule)) {
+    if(rule.includes('##')&&!rule.slice(0,rule.indexOf('##')).includes('{{')) {
+      const [selection,...replacement]=rule.split('##');
+      const expanded=templateValues(replacement.join('##'),root,script,mode);
+      return ruleValues(root,selection+'##'+expanded,mode,script);
+    }
     const expanded=templateValues(rule,root,script,mode);
     if(mode!=='rows')return [expanded];
     if(expanded.includes('{{'))throw new Error('解析规则中仍有未计算的变量。');
