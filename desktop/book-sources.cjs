@@ -578,29 +578,29 @@ class SourceRegistry {
     return report;
   }
 
-  async inspect(value) {
+  async inspect(value,fetchPage=this.fetchPage) {
     const url = inputUrl(value);
     let existing;
-    if (isDefault(url.href) && this.entries().some(entry=>entry.id===DEFAULT_ID&&entry.enabled)) return { manifest: await this.catalog({ sourceId: DEFAULT_ID, url: url.href }) };
+    if (isDefault(url.href) && this.entries().some(entry=>entry.id===DEFAULT_ID&&entry.enabled)) return { manifest: await this.catalog({ sourceId: DEFAULT_ID, url: url.href },false,fetchPage) };
     for (const entry of this.matches(url).slice(0, 3)) {
       try {
-        const manifest = await this.catalog({ sourceId: entry.id, url: url.href });
+        const manifest = await this.catalog({ sourceId: entry.id, url: url.href },false,fetchPage);
         existing = manifest;
-        await this.chapter({ sourceId: entry.id, url: manifest.chapters[0].url, nextUrl: manifest.chapters[1]?.url });
+        await this.chapter({ sourceId: entry.id, url: manifest.chapters[0].url, nextUrl: manifest.chapters[1]?.url },fetchPage);
         return { manifest };
       } catch { /* Try another adapter or recognize the page structure. */ }
     }
     try {
-      const definition = await inspectWebsite(url.href, this.fetchPage);
+      const definition = await inspectWebsite(url.href, fetchPage);
       const entry = { id: 'candidate', definition };
       const sample = definition.zhiyeGenerated.sampleUrl;
-      const manifest = await sourceCatalog(entry, { url: sample }, this.fetchPage);
+      const manifest = await sourceCatalog(entry, { url: sample }, fetchPage);
       if (manifest.chapters.length < 2) throw new Error('生成的目录规则匹配不足两章。');
-      const first = await sourceChapter(entry, manifest.chapters[0].url, this.fetchPage, manifest.chapters[1]?.url);
+      const first = await sourceChapter(entry, manifest.chapters[0].url, fetchPage, manifest.chapters[1]?.url);
       if (first.paragraphs.join('').length < 100) throw new Error('生成的正文规则没有匹配到足够的正文。');
       if (!catalogOnly(definition)) {
         try {
-          const results = await searchSource(entry, manifest.title, 1, this.fetchPage);
+          const results = await searchSource(entry, manifest.title, 1, fetchPage);
           if (!results.some(item => item.url === sample)) throw new Error('搜索结果中没有原作品。');
         } catch {
           delete definition.searchUrl;
@@ -612,7 +612,7 @@ class SourceRegistry {
       return { manifest: { ...book, sourceDefinition: definition }, definition, sample: first.paragraphs };
     } catch (error) {
       if (existing) return { manifest: existing };
-      try { return { manifest: await getCatalog(url.href, this.fetchPage) }; }
+      try { return { manifest: await getCatalog(url.href, fetchPage) }; }
       catch { throw error; }
     }
   }
@@ -632,33 +632,37 @@ class SourceRegistry {
       url.pathname.startsWith(inputUrl(item.definition.bookSourceUrl).pathname));
   }
 
-  catalog(result,metadataOnly=false) {return sourceCatalog(this.one(result.sourceId,true),result,this.fetchPage,metadataOnly);}
+  catalog(result,metadataOnly=false,fetchPage=this.fetchPage) {return sourceCatalog(this.one(result.sourceId,true),result,fetchPage,metadataOnly);}
 
   catalogForBook(book,metadataOnly=false) {
-    const id=this.library.getSetting('source-for-book:'+book.id,null);
+    const source=this.library.getSetting('source-for-book:'+book.id,null);
+    return this.catalogForSource(book,source,metadataOnly);
+  }
+
+  catalogForSource(book,id,metadataOnly=false,fetchPage=this.fetchPage) {
     if (id && typeof id === 'object') {
       if(id.request&&id.id)return this.catalog({sourceId:id.id,request:id.request,url:requestSpec(id.request,book.url).url,
-        title:book.title,author:book.author,kind:book.categories},metadataOnly);
-      return sourceCatalog({id:'website',definition:id},book,this.fetchPage,metadataOnly);
+        title:book.title,author:book.author,kind:book.categories},metadataOnly,fetchPage);
+      return sourceCatalog({id:'website',definition:id},book,fetchPage,metadataOnly);
     }
-    if(!id)return isDefault(book.url)?this.catalog({sourceId:DEFAULT_ID,url:book.url},metadataOnly):getCatalog(book.url,this.fetchPage,metadataOnly);
-    return this.catalog({sourceId:id,url:book.url,title:book.title,author:book.author,kind:book.categories},metadataOnly);
+    if(!id)return isDefault(book.url)?this.catalog({sourceId:DEFAULT_ID,url:book.url},metadataOnly,fetchPage):getCatalog(book.url,fetchPage,metadataOnly);
+    return this.catalog({sourceId:id,url:book.url,title:book.title,author:book.author,kind:book.categories},metadataOnly,fetchPage);
   }
 
-  catalogForUrl(value) {
+  catalogForUrl(value,fetchPage=this.fetchPage) {
     const url=inputUrl(value);
-    if(isDefault(url.href)&&this.entries().some(entry=>entry.id===DEFAULT_ID&&entry.enabled))return this.catalog({sourceId:DEFAULT_ID,url:url.href});
+    if(isDefault(url.href)&&this.entries().some(entry=>entry.id===DEFAULT_ID&&entry.enabled))return this.catalog({sourceId:DEFAULT_ID,url:url.href},false,fetchPage);
     const matches=this.matches(url);
-    if(matches.length===1)return this.catalog({sourceId:matches[0].id,url:url.href});
-    return this.inspect(url.href).then(result => result.manifest);
+    if(matches.length===1)return this.catalog({sourceId:matches[0].id,url:url.href},false,fetchPage);
+    return this.inspect(url.href,fetchPage).then(result => result.manifest);
   }
 
-  chapter(item) {
+  chapter(item,fetchPage=this.fetchPage) {
     const id=item.sourceId??this.library.getSetting('source-for-book:'+item.book_id,null)??(isDefault(item.url)?DEFAULT_ID:null);
-    if(!id)return fetchChapter(item.url,this.fetchPage);
+    if(!id)return fetchChapter(item.url,fetchPage);
     const next=item.nextUrl??(item.book_id?this.library.get('SELECT n.url FROM chapters n JOIN chapters c ON n.book_id=c.book_id WHERE c.id=? AND n.ordinal>c.ordinal ORDER BY n.ordinal LIMIT 1',item.id)?.url:undefined);
     const entry = typeof id === 'object' && !id.request ? { id: 'website', definition: id } : this.one(id.id??id, true);
-    return sourceChapter(entry,item.url,this.fetchPage,next);
+    return sourceChapter(entry,item.url,fetchPage,next);
   }
 }
 

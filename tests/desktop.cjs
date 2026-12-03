@@ -347,8 +347,12 @@ async function run() {
     await api.progress(book.id,detail.chapters[0].id,{paragraph:0,offset:0,percent:0});
     return book.id;
   });
-  await button('备用书源').click();
-  dialog=page.getByRole('dialog',{name:'备用书源'});
+  await page.evaluate(async()=>{
+    const api=window.readerApi;
+    for(const source of await api.sources())if(source.enabled)await api.sourceEnabled(source.id,false);
+  });
+  await button('更换书源').click();
+  dialog=page.getByRole('dialog',{name:'更换书源'});
   await dialog.getByRole('textbox',{name:'备用目录链接'}).fill(origin+'/other');
   await button('验证并添加',dialog).click();
   await visible(button('预览章节对照',dialog));

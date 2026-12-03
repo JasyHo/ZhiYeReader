@@ -26,7 +26,8 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
   const [busy,setBusy]=useState(false);
   const [web,setWeb]=useState<{keyword:string;entries:WebSearchResult[]}|null>(saved?.web??null);
   const [webBusy,setWebBusy]=useState(false);
-  const [opening,setOpening]=useState<string|null>(null);
+  const pendingPreview=useRef<string|null>(null);
+  const [opening,setOpening]=useState(false);
   const [error,setError]=useState('');
   scene.current={keyword,sourceId,result,arrival,stopped:stopped||busy,searched,web,scroll:0};
   useLayoutEffect(()=>{
@@ -78,6 +79,8 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
     return()=>{
       live.current=false;++generation.current;
       if(active.current)void api.cancelOnlineSearch(active.current).catch(()=>{});
+      if(pendingPreview.current)void api.cancelSourcePreview(pendingPreview.current).catch(()=>{});
+      pendingPreview.current=null;
       active.current=null;unsubscribe();
     };
   },[]);
@@ -117,17 +120,19 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
     catch(problem){if(live.current&&ticket===generation.current)setError(errorText(problem));}
     finally {if(live.current&&ticket===generation.current)setWebBusy(false);}
   }
-  async function openWebsite(hit:WebSearchResult) {
-    setOpening(hit.url);setError('');
-    try {const item=await api.previewWeb(hit.url);if(live.current)preview(item);}
-    catch(problem) {if(live.current)setError(hit.host+' · '+errorText(problem));}
-    finally {if(live.current)setOpening(null);}
+  function cancelPreview() {
+    if(pendingPreview.current)void api.cancelSourcePreview(pendingPreview.current).catch(()=>{});
+    pendingPreview.current=null;
+    setOpening(false);
   }
-  async function open(book:SourceResult) {
-    setOpening(book.url);setError('');
-    try {const item=await api.previewSource(book);if(live.current)preview(item);}
-    catch(problem) {if(live.current)setError(errorText(problem));}
-    finally {if(live.current)setOpening(null);}
+  async function openPreview(load:(id:string)=>Promise<Preview>,source:string) {
+    if(pendingPreview.current)return;
+    const id=crypto.randomUUID();
+    pendingPreview.current=id;
+    setOpening(true);setError('');
+    try {const item=await load(id);if(pendingPreview.current===id)preview(item);}
+    catch(problem) {if(pendingPreview.current===id)setError(source+' · '+errorText(problem));}
+    finally {if(pendingPreview.current===id){pendingPreview.current=null;setOpening(false);}}
   }
   const count=result?.reduce((sum,item)=>sum+item.books.length,0)??0;
   const completed=result?.filter(item=>item.state==='done'||item.state==='failed').length??0;
@@ -138,7 +143,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
   function bookButton(book:SourceResult,groupKey?:string) {
     const elapsed=result?.find(item=>item.id===book.sourceId)?.elapsedMs;
     const label=groupKey?matchLabel(book,searched?.keyword??''):'';
-    return <button key={groupKey??book.sourceId+(book.request??book.url)} data-result-key={groupKey} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
+    return <button key={groupKey??book.sourceId+(book.request??book.url)} data-result-key={groupKey} type="button" disabled={opening} onClick={()=>void openPreview(id=>api.previewSource(book,id),book.sourceName)}>
       <span className="online-book-icon"><BookOpen size={22}/></span>
       <span><b>{book.title}</b><small>{[label,book.author,book.kind,book.lastChapter].filter(Boolean).join(' · ')}</small></span>
       <small className="source-pill">{book.sourceName}{elapsed===undefined?'':' · '+(elapsed/1000).toFixed(1)+'秒'}</small><ArrowRight size={17}/>
@@ -158,12 +163,12 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
       {!!enabled.length&&<button className="secondary" disabled={!keyword.trim()||Boolean(opening)} onClick={()=>void searchWebsite()}><Globe size={16}/>{webBusy?'重新搜索网页':'搜索网页'}</button>}
       <button className="plain" onClick={manage}>管理搜索书源</button></div></div>
     {error&&<p className="error" role="alert">{error}</p>}
-    {opening&&<p className="muted" role="status">正在解析作品目录和样章…</p>}
+    {opening&&<div className="source-search-meta"><p className="muted" role="status">正在解析作品目录和样章…</p><button className="secondary" onClick={cancelPreview}>取消预览</button></div>}
     {web&&<>
       <div className="section-head"><h2>「{web.keyword}」网页结果</h2><small className="muted">必应 · {web.entries.length} 条</small></div>
       {!web.entries.length&&<Empty title="没有找到相关网页" description="试试完整书名，或加上作者名。"/>}
       <div className="online-search-results">
-        {rankedWeb.map(hit=><button key={hit.url} type="button" disabled={Boolean(opening)} onClick={()=>void openWebsite(hit)}>
+        {rankedWeb.map(hit=><button key={hit.url} type="button" disabled={opening} onClick={()=>void openPreview(id=>api.previewWeb(hit.url,id),hit.host)}>
           <span className="online-book-icon"><Globe size={20}/></span>
           <span><b>{hit.title}</b><small>{hit.snippet}</small></span><small className="source-pill">{hit.host}</small><ArrowRight size={17}/>
         </button>)}

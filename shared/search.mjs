@@ -4,6 +4,17 @@ export function searchText(value) {
   return displayChinese(String(value??'').normalize('NFKC'),'simplified').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,'');
 }
 
+function knownAuthor(value) {
+  const name=searchText(value);
+  return ['未知','未知作者','佚名','作者不详'].includes(name)?'':name;
+}
+
+export function sameWork(book,candidate) {
+  const title=searchText(book.title);
+  const author=knownAuthor(book.author),otherAuthor=knownAuthor(candidate.author);
+  return Boolean(title&&title===searchText(candidate.title)&&(!author||!otherAuthor||author===otherAuthor));
+}
+
 export function relevance(book,keyword) {
   const query=searchText(keyword),title=searchText(book.title),author=searchText(book.author);
   if(!query)return 0;
@@ -46,10 +57,9 @@ export function matchLabel(book,keyword) {
 export function groupBooks(books,keyword) {
   const groups=new Map();
   for(const book of rankBooks(books,keyword)) {
-    const author=searchText(book.author),title=searchText(book.title);
+    const author=knownAuthor(book.author),title=searchText(book.title);
     const identity=book.sourceId+'\0'+(book.request??book.url);
-    const known=author&&!['未知','未知作者','佚名','作者不详'].includes(author);
-    const key=known?title+'\0'+author:identity;
+    const key=author?title+'\0'+author:identity;
     if(!groups.has(key))groups.set(key,{key,book,editions:[]});
     const group=groups.get(key);
     if(!group.editions.some(item=>item.sourceId+'\0'+(item.request??item.url)===identity))group.editions.push(book);

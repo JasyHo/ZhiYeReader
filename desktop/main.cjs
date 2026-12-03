@@ -30,6 +30,7 @@ let closeTimer;
 const pending = new Map();
 const editionPreviews = new Map();
 const onlineSearches=new Map();
+const onlinePreviews=new Map();
 const pickedBatches = new Map();
 const name = '纸页阅读器';
 const testing = !app.isPackaged && process.env.ZHIYE_TEST === '1';
@@ -53,19 +54,54 @@ function importPreview(token,title,author) {
     author:String(author||manifest.author).trim().slice(0,120)};
 }
 
-async function preview(manifest, sample, definition) {
-  const token = randomUUID();
-  pending.set(token, manifest);
-  if (pending.size > 10) pending.delete(pending.keys().next().value);
-  const cover=fetchCover(manifest.coverUrl,fetchHtml);
+async function withSourceDeadline(task,parent,timeout=25000) {
+  const deadline=AbortSignal.timeout(timeout);
+  const signal=parent?AbortSignal.any([parent,deadline]):deadline;
+  const fetchPage=(url,options)=>{
+    signal.throwIfAborted();
+    return sourceRegistry.fetchPage(url,{...options,signal});
+  };
+  let onAbort;
+  try {
+    signal.throwIfAborted();
+    return await Promise.race([task(fetchPage,signal),new Promise((_,reject)=>{
+      onAbort=()=>reject(signal.reason);
+      signal.addEventListener('abort',onAbort,{once:true});
+    })]);
+  } catch(error) {
+    if(deadline.aborted&&!parent?.aborted)throw new Error('书源响应超时，请重试或选择其他书源。');
+    throw error;
+  } finally {
+    if(onAbort)signal.removeEventListener('abort',onAbort);
+  }
+}
+
+async function openSourcePreview(requestId,task) {
+  const controller=new AbortController();
+  if(requestId)onlinePreviews.set(requestId,controller);
+  try {return await withSourceDeadline(task,controller.signal);}
+  finally {if(onlinePreviews.get(requestId)===controller)onlinePreviews.delete(requestId);}
+}
+
+async function preview(manifest, sample, definition, signal) {
+  const cover=withSourceDeadline(fetchPage=>fetchCover(manifest.coverUrl,fetchPage),signal,5000).catch(()=> '');
   const first = manifest.chapters[0];
   let paragraphs = sample || first.paragraphs || [];
   let warning = '';
   if (first.url && !sample) {
-    try { paragraphs = (await sourceRegistry.chapter({sourceId:manifest.sourceId,url:first.url,nextUrl:manifest.chapters[1]?.url})).paragraphs; }
+    try {
+      const chapter=await withSourceDeadline(fetchPage=>sourceRegistry.chapter({
+        sourceId:manifest.sourceId,url:first.url,nextUrl:manifest.chapters[1]?.url
+      },fetchPage),signal,5000);
+      paragraphs=chapter.paragraphs;
+    }
     catch (error) { warning = '首章预览失败：' + error.message; }
   }
   manifest.cover||=await cover;
+  signal?.throwIfAborted();
+  const token = randomUUID();
+  pending.set(token, manifest);
+  if (pending.size > 10) pending.delete(pending.keys().next().value);
   return {
     token, title: manifest.title, author: manifest.author, source: manifest.source, url: manifest.url,
     description: manifest.description, warning,
@@ -207,7 +243,9 @@ function handlers() {
       }
     },
     cancelOnlineSearch: requestId => {onlineSearches.get(requestId)?.abort();},
-    previewSource: async result => preview(await sourceRegistry.catalog(result)),
+    previewSource: (result,requestId) => openSourcePreview(requestId,async(fetchPage,signal)=>
+      preview(await sourceRegistry.catalog(result,false,fetchPage),undefined,undefined,signal)),
+    cancelSourcePreview: requestId => {onlinePreviews.get(requestId)?.abort();},
     autoCheck: () => library.getSetting('auto-update',false),
     setAutoCheck: enabled => {
       library.putSetting('auto-update',Boolean(enabled));
@@ -253,10 +291,10 @@ function handlers() {
     releaseBatch: token => {pickedBatches.delete(token);},
     importFile: (filename,bytes) => library.add(localBook(filename,bytes)),
     previewFile: (filename, bytes) => preview(localBook(filename,bytes)),
-    previewWeb: async url => {
-      const { manifest, sample, definition } = await sourceRegistry.inspect(url);
-      return preview(manifest, sample, definition);
-    },
+    previewWeb: (url,requestId) => openSourcePreview(requestId,async(fetchPage,signal)=>{
+      const { manifest, sample, definition } = await sourceRegistry.inspect(url,fetchPage);
+      return preview(manifest,sample,definition,signal);
+    }),
     openPreview: (token,title,author) => {
       const manifest=importPreview(token,title,author);
       if (manifest.source!=='web') throw new Error('此选项仅适用于在线搜书。');
@@ -289,15 +327,24 @@ function handlers() {
       if (book.source !== 'web') return 0;
       return library.refresh(id, await sourceRegistry.catalogForBook(book));
     },
-    addEdition: async (id, url) => library.addEdition(id, await sourceRegistry.catalogForUrl(url)),
-    previewEdition: async (id, url) => {
-      const catalog = await sourceRegistry.catalogForUrl(url);
+    addEdition: (id, url) => withSourceDeadline(async(fetchPage,signal)=>{
+      const catalog=await sourceRegistry.catalogForUrl(url,fetchPage);
+      signal.throwIfAborted();
+      return library.addEdition(id,catalog);
+    }),
+    previewEdition: (id, target) => withSourceDeadline(async(fetchPage,signal)=>{
+      const url=typeof target==='string'?target:null;
+      const source=url?library.editionReference(id,url):null;
+      const catalog=url
+        ? source ? await sourceRegistry.catalogForSource({url},source,false,fetchPage) : await sourceRegistry.catalogForUrl(url,fetchPage)
+        : await sourceRegistry.catalog(target,false,fetchPage);
+      signal.throwIfAborted();
       const {comparison}=library.editionPlan(id,catalog);
       const token=randomUUID();
       editionPreviews.set(token,{id,catalog,comparison,expires:Date.now()+5*60*1000});
       if (editionPreviews.size>10) editionPreviews.delete(editionPreviews.keys().next().value);
       return {...comparison,token};
-    },
+    }),
     switchEdition: (id, token) => {
       const entry=editionPreviews.get(token);
       if (!entry || entry.id!==id || entry.expires<Date.now()) throw new Error('对照预览已失效，请重新查看。');
@@ -427,5 +474,7 @@ app.on('before-quit',event=>{
 app.on('will-quit',()=>{
   for(const controller of onlineSearches.values())controller.abort();
   onlineSearches.clear();
+  for(const controller of onlinePreviews.values())controller.abort();
+  onlinePreviews.clear();
   clearInterval(autoTimer);clearTimeout(closeTimer);downloads?.close();library?.close();library=null;
 });

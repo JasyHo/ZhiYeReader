@@ -8,8 +8,16 @@ function searchStreamFixture() {
     const name=url.pathname.split('/')[2];
     const keyword=url.searchParams.get('q')||'';
     if(url.pathname.startsWith('/book/')) {
-      response.setHeader('Content-Type','application/json');
-      response.end(JSON.stringify(state.catalogs.get(name)??{title:'可打开的 '+name,chapters:[{title:'第一章 渐进验收',url:'/read/'+name}]}));return;
+      const catalog='catalog-'+name;
+      state.requests.push({name:catalog});
+      response.once('close',()=>{if(!response.writableEnded)state.aborted.push({name:catalog});});
+      const send=()=>{
+        if(response.destroyed)return;
+        response.setHeader('Content-Type','application/json');
+        response.end(JSON.stringify(state.catalogs.get(name)??{title:'可打开的 '+name,chapters:[{title:'第一章 渐进验收',url:'/read/'+name}]}));
+      };
+      if(state.hold.has(catalog))pending.push({name:catalog,send});else send();
+      return;
     }
     if(url.pathname.startsWith('/read/')) {
       response.setHeader('Content-Type','application/json');

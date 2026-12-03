@@ -19,7 +19,7 @@ export type Position = Anchor & { chapter_id: string; updated: number };
 export type Book = { id: string; title: string; author: string; categories: string; description: string; shelved: number; has_cover: number; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
 export type TocOrder = 'asc' | 'desc';
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null; word_count: number | null; updated_at: string };
-export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
+export type Detail = { book: Book; sourceId:string|null; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
 export type EditionComparison = {
   token:string;currentUrl:string;targetUrl:string;blocker:string;
   matched:{from:string;to:string}[];added:string[];unmatched:{title:string;reasons:string[]}[];
@@ -57,7 +57,8 @@ interface ReaderApi {
   startOnlineSearch(requestId:string,keyword:string,page:number,id?:string,ids?:string[]):Promise<void>;
   cancelOnlineSearch(requestId:string):Promise<void>;
   onOnlineSearch(callback:(update:OnlineSearchUpdate)=>void):()=>void;
-  previewSource(result:SourceResult):Promise<Preview>;
+  previewSource(result:SourceResult,requestId?:string):Promise<Preview>;
+  cancelSourcePreview(requestId:string):Promise<void>;
   collections(): Promise<Collection[]>;
   saveCollection(id:string|null,name:string):Promise<Collection[]>;
   deleteCollection(id:string):Promise<Collection[]>;
@@ -81,7 +82,7 @@ interface ReaderApi {
   releaseBatch(token:string):Promise<void>;
   importFile(name:string,data:Uint8Array):Promise<SavedBook>;
   previewFile(name: string, data: Uint8Array): Promise<Preview>;
-  previewWeb(url: string): Promise<Preview>;
+  previewWeb(url: string,requestId?:string): Promise<Preview>;
   commit(token: string, start: number, end: number, title: string, author: string): Promise<SavedBook>;
   openPreview(token:string,title:string,author:string):Promise<SavedBook>;
   chapter(id: string, download: boolean): Promise<ReadChapter>;
@@ -91,7 +92,7 @@ interface ReaderApi {
   jobAction(action: JobAction, book?: string): Promise<Job[]>;
   refresh(book: string): Promise<number>;
   addEdition(book: string, url: string): Promise<Detail>;
-  previewEdition(book: string, url: string): Promise<EditionComparison>;
+  previewEdition(book: string, target: string|SourceResult): Promise<EditionComparison>;
   switchEdition(book: string, token: string): Promise<Detail>;
   clearDownloads(book: string): Promise<number>;
   progress(book: string, chapter: string, anchor: Anchor): Promise<void>;

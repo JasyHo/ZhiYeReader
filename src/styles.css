@@ -254,6 +254,9 @@ label { line-height: 1.45; }
 .more { margin-top: 13px; }
 .source-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 0; }
 .source-item small { display: block; }
+.edition-search { margin: 12px 0; }
+.edition-candidates { max-height: 240px; overflow: auto; padding: 0; margin: 0; list-style: none; }
+.edition-candidates button { flex-shrink: 0; }
 .edition-comparison { display:grid; gap:10px; }
 .edition-comparison p { margin:0; }
 .edition-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0; }
