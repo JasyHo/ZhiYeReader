@@ -27,7 +27,7 @@ async function run() {
     },origin);
   }
   await page.evaluate(async defs=>{for(const source of await window.readerApi.sources())if(source.enabled)await window.readerApi.sourceEnabled(source.id,false);await window.readerApi.saveSources(JSON.stringify(defs),null);},['fast','slow'].map(name=>streamSource(origin,name)));
-  fixture.state.books.set('fast:海边',[{title:'山间夜话',author:'丙',url:'/book/fast'}, {title:'海阔天边',author:'丙',url:'/book/fast'},
+  fixture.state.books.set('fast:海边',[{title:'山间夜话',author:'丙',url:'/book/fast'}, {title:'海阔天边',author:'丙',url:'/book/fast-fuzzy'},
     {title:'海边的故事',author:'乙',url:'/book/fast-story'},...Array.from({length:35},(_,i)=>({title:'其他作品'+i,author:'丙',url:'/book/fast-'+i}))]);
   fixture.state.books.set('slow:海边',[{title:'海边',author:'甲',url:'/book/slow'}, {title:'海边的故事',author:'乙',url:'/book/slow-story'}]);
   fixture.state.hold.add('slow');await nav('在线搜书').click();
@@ -41,6 +41,8 @@ async function run() {
   if(!executablePath)assert.ok(Math.abs(await anchor.evaluate(el=>el.getBoundingClientRect().top)-anchorTop)<3,'late result keeps the visible card in place');
   const titles=page.locator('.online-search-results > button b,.book-source-group > summary b');
   assert.equal(await titles.first().innerText(),'海边');
+  assert.equal(await titles.nth(2).innerText(),'海阔天边');
+  if(!executablePath)await shown(page.getByText('模糊匹配 · 丙',{exact:true}));
   const group=page.locator('.book-source-group').filter({hasText:'海边的故事'});
   assert.match(await group.locator('summary').innerText(),/2 个书源/u);await group.locator('summary').click();
   assert.equal(await group.locator('button').count(),2);
