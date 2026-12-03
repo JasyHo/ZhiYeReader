@@ -34,7 +34,11 @@ async function run() {
   await page.getByRole('searchbox',{name:'书名或作者'}).fill('海边');await page.locator('.online-search-form button').click();
   await shown(page.locator('.online-search-results > button').first());
   assert.equal(await page.locator('.online-search-results > button b').first().innerText(),'海边的故事');
+  const anchor=page.locator('.online-search-results > button').filter({hasText:'其他作品12'});
+  await anchor.evaluate(el=>{const screen=el.closest('.screen');screen.scrollTop+=el.getBoundingClientRect().top-screen.getBoundingClientRect().top-5;});
+  const anchorTop=await anchor.evaluate(el=>el.getBoundingClientRect().top);
   fixture.release('slow');await shown(page.getByRole('button',{name:'搜索图书',exact:true}));
+  if(!executablePath)assert.ok(Math.abs(await anchor.evaluate(el=>el.getBoundingClientRect().top)-anchorTop)<3,'late result keeps the visible card in place');
   const titles=page.locator('.online-search-results > button b,.book-source-group > summary b');
   assert.equal(await titles.first().innerText(),'海边');
   const group=page.locator('.book-source-group').filter({hasText:'海边的故事'});
@@ -51,10 +55,11 @@ async function run() {
   assert.equal(fixture.state.requests.length,requests);
   assert.equal(await titles.first().innerText(),'海边');
   await page.locator('.screen').evaluate(el=>{el.scrollTop=0;});
+  if(!executablePath)await shown(page.getByText('书名完全匹配 · 甲',{exact:true}));
   await shown(page.getByRole('button',{name:'海边',exact:true}));
   await page.getByRole('button',{name:'清空搜索历史',exact:true}).click();
   assert.equal(await page.evaluate(()=>localStorage.getItem('online-search-history')),'[]');
-  await mkdir(join(root,'test-results'),{recursive:true});await page.screenshot({path:join(root,'test-results',executablePath?'packaged160-search-ranking.png':'search160-ranking-groups.png')});
+  await mkdir(join(root,'test-results'),{recursive:true});await page.screenshot({path:join(root,'test-results',executablePath?'packaged-search-ranking.png':'161-search.png')});
   await nav('书源管理').click();await shown(page.getByText(/搜索成功 1 \/ 1/u).first());
   assert.deepEqual(errors,[]);
   console.log('PASS 相关性逐步重排、同书多源选择、模糊结果保留、返回保留查询与滚动、搜索历史清空');

@@ -32,6 +32,17 @@ export function rankBooks(books,keyword) {
     .sort((a,b)=>b.score-a.score||a.index-b.index).map(item=>item.book);
 }
 
+export function matchLabel(book,keyword) {
+  const score=relevance(book,keyword);
+  if(score>=1e9)return '书名完全匹配';
+  if(score>=9e8)return '作者完全匹配';
+  if(score>=8e8)return '书名开头匹配';
+  if(score>=7e8)return '书名包含关键词';
+  if(score>=6e8)return '作者匹配';
+  if(score>0)return '模糊匹配';
+  return '';
+}
+
 export function groupBooks(books,keyword) {
   const groups=new Map();
   for(const book of rankBooks(books,keyword)) {

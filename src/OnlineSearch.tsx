@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight, BookOpen, Globe, Search} from 'lucide-react';
 import {Empty} from './components';
-import {groupBooks,rankBooks} from '../shared/search.mjs';
+import {groupBooks,matchLabel,rankBooks} from '../shared/search.mjs';
 import {recallSearch,rememberSearch,searchHistory,saveHistory,type SearchScene} from './search-session';
 import {api,errorText,type Preview,type SearchSourceResult,type SourceItem,type SourceResult,type WebSearchResult} from './types';
 
@@ -11,6 +11,8 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
   const [sourceId,setSourceId]=useState(saved?.sourceId??'');
   const [history,setHistory]=useState(searchHistory);
   const root=useRef<HTMLElement>(null);
+  const resultsList=useRef<HTMLDivElement>(null);
+  const resultPosition=useRef<{key:string;top:number}|null>(null);
   const scene=useRef<SearchScene|undefined>(undefined);
   const [sources,setSources]=useState<SourceItem[]>([]);
   const [result,setResult]=useState<SearchSourceResult[]|null>(saved?.result??null);
@@ -33,6 +35,23 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
     return()=>{if(scene.current)rememberSearch({...scene.current,scroll:screen?.scrollTop??0,
       result:scene.current.result?.map(item=>['queued','searching'].includes(item.state??'')?{...item,state:'stopped'}:item)??null});};
   },[saved]);
+  function preserveResultPosition() {
+    const screen=root.current?.closest('.screen'),list=resultsList.current;
+    if(!screen||!list||resultPosition.current)return;
+    const viewport=screen.getBoundingClientRect();
+    // When viewing the controls, leave the top of the list free to show new matches.
+    if(list.getBoundingClientRect().top>=viewport.top)return;
+    const row=Array.from(list.children).find(child=>child.getBoundingClientRect().bottom>viewport.top) as HTMLElement|undefined;
+    if(row?.dataset.resultKey)resultPosition.current={key:row.dataset.resultKey,top:row.getBoundingClientRect().top};
+  }
+  useLayoutEffect(()=>{
+    const anchor=resultPosition.current;
+    resultPosition.current=null;
+    const screen=root.current?.closest('.screen');
+    if(!anchor||!screen)return;
+    const row=Array.from(resultsList.current?.children??[]).find(child=>(child as HTMLElement).dataset.resultKey===anchor.key);
+    if(row)screen.scrollTop+=row.getBoundingClientRect().top-anchor.top;
+  });
   useEffect(()=>{
     live.current=true;
     void api.sources().then(items=>{if(live.current){
@@ -48,6 +67,7 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
           [...(previous??[]).filter(row=>!update.sources.some(item=>item.id===row.id)),...update.sources]:update.sources);
       } else if(update.type==='source') {
         const item=update.result;
+        if(item.books.length)preserveResultPosition();
         setResult(previous=>previous?.some(row=>row.id===item.id)?previous.map(row=>row.id===item.id?item:row):[...(previous??[]),item]);
         if(item.state==='done'||item.state==='failed')setArrival(previous=>previous.includes(item.id)?previous:[...previous,item.id]);
       } else {
@@ -115,11 +135,12 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
   const books=arrival.flatMap(id=>result?.find(item=>item.id===id)?.books??[]);
   const groups=useMemo(()=>groupBooks(books,searched?.keyword??''),[result,arrival,searched?.keyword]);
   const rankedWeb=useMemo(()=>web?rankBooks(web.entries,web.keyword):[],[web]);
-  function bookButton(book:SourceResult) {
+  function bookButton(book:SourceResult,groupKey?:string) {
     const elapsed=result?.find(item=>item.id===book.sourceId)?.elapsedMs;
-    return <button key={book.sourceId+(book.request??book.url)} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
+    const label=groupKey?matchLabel(book,searched?.keyword??''):'';
+    return <button key={groupKey??book.sourceId+(book.request??book.url)} data-result-key={groupKey} type="button" disabled={Boolean(opening)} onClick={()=>void open(book)}>
       <span className="online-book-icon"><BookOpen size={22}/></span>
-      <span><b>{book.title}</b><small>{[book.author,book.kind,book.lastChapter].filter(Boolean).join(' · ')}</small></span>
+      <span><b>{book.title}</b><small>{[label,book.author,book.kind,book.lastChapter].filter(Boolean).join(' · ')}</small></span>
       <small className="source-pill">{book.sourceName}{elapsed===undefined?'':' · '+(elapsed/1000).toFixed(1)+'秒'}</small><ArrowRight size={17}/>
     </button>;
   }
@@ -164,10 +185,10 @@ export function OnlineSearch({preview,manage}:{preview:(item:Preview)=>void;mana
         <button className="secondary" disabled={busy||Boolean(opening)} onClick={()=>void search(searched.page,searched.keyword,searched.source,failed.map(item=>item.id))}>重试失败书源</button>
       </details>}
       {!count&&!busy&&!error&&<Empty title={stopped?'搜索已停止':'没有找到图书'} description={stopped?'可以更换关键词重新搜索，或调整搜索范围。':'试试完整书名、作者名，或者更换搜索书源。'}/>}
-      <div className="online-search-results">
-        {groups.map(group=>group.editions.length===1?bookButton(group.book):<details className="book-source-group" key={group.key}>
-          <summary><BookOpen size={22}/><span><b>{group.book.title}</b><small>{group.book.author}</small></span><small>{new Set(group.editions.map(item=>item.sourceId)).size} 个书源 · 展开选择</small></summary>
-          <div className="group-editions">{group.editions.map(bookButton)}</div>
+      <div className="online-search-results" ref={resultsList}>
+        {groups.map(group=>group.editions.length===1?bookButton(group.book,group.key):<details className="book-source-group" key={group.key} data-result-key={group.key}>
+          <summary><BookOpen size={22}/><span><b>{group.book.title}</b><small>{[matchLabel(group.book,searched.keyword),group.book.author].filter(Boolean).join(' · ')}</small></span><small>{new Set(group.editions.map(item=>item.sourceId)).size} 个书源 · 展开选择</small></summary>
+          <div className="group-editions">{group.editions.map(book=>bookButton(book))}</div>
         </details>)}
       </div>
     </>}
