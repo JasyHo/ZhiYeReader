@@ -10,6 +10,8 @@ import { api, defaultStyle, errorText, type Anchor, type Chapter, type Detail, t
 
 type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
+const tocRowHeight=36;
+const tocOverscan=8;
 const fontFamilies = {
   song:'"Source Han Serif SC","Noto Serif CJK SC",SimSun,"宋体",serif',
   hei:'"Microsoft YaHei","微软雅黑","Noto Sans CJK SC",sans-serif',
@@ -36,6 +38,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   });
   const tocList=useRef<HTMLDivElement>(null);
   const locatePending=useRef(false);
+  const [tocScroll,setTocScroll]=useState(0);
+  const [tocHeight,setTocHeight]=useState(450);
+  const tocFocus=useRef<number|null>(null);
   const tocDrag=useRef<{x:number;width:number}|null>(null);
   const [matches,setMatches]=useState<Match[]|null>(null);
   const [marks,setMarks]=useState<Mark[]>([]);
@@ -58,6 +63,15 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const timeStart=useRef(Date.now());
   const lastChapter=useRef('');
   const [layoutChange,setLayoutChange]=useState(0);
+  const rows=detail?.chapters;
+  const tocRows=useMemo(()=>{
+    if(panel!=='toc'||!rows)return [];
+    const filtered=tocQuery?rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)):[...rows];
+    return tocOrder==='desc'?filtered.reverse():filtered;
+  },[panel,rows,tocQuery,style.script,tocOrder]);
+  const virtualToc=tocRows.length>100;
+  const tocStart=virtualToc?Math.max(0,Math.min(tocRows.length-1,Math.floor(tocScroll/tocRowHeight)-tocOverscan)):0;
+  const tocEnd=virtualToc?Math.min(tocRows.length,tocStart+Math.ceil(tocHeight/tocRowHeight)+2*tocOverscan+1):tocRows.length;
   const original=chapter?.paragraphs;
   const shown=useMemo(()=>original?.map(line=>displayChinese(line,style.script)),[original,style.script]);
   const paragraphHits=useMemo(()=>{let id=0;return shown?.map(line=>findOccurrences(line,highlightTerm).map(hit=>({...hit,id:id++})))??[];},[shown,highlightTerm]);
@@ -73,14 +87,44 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   const text=useRef<{original?:string[]|null;shown?:string[]}>({});
   useEffect(()=>localStorage.setItem('reader-toc-width',String(tocWidth)),[tocWidth]);
   useLayoutEffect(()=>{
-    if(panel!=='toc'||!locatePending.current||!tocList.current)return;
-    const selected=tocList.current.querySelector<HTMLElement>('[aria-current="true"]');
-    if(!selected)return;
-    const bounds=selected.getBoundingClientRect();
     const list=tocList.current;
-    list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
+    if(!list)return;
+    const measure=()=>setTocHeight(list.clientHeight);
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(list);
+    return ()=>observer.disconnect();
+  },[panel]);
+  useLayoutEffect(()=>{
+    if(!tocList.current)return;
+    tocList.current.scrollTop=0;
+    setTocScroll(0);
+    tocFocus.current=null;
+  },[panel,tocQuery,tocOrder]);
+  useLayoutEffect(()=>{
+    if(panel!=='toc'||!locatePending.current||!tocList.current)return;
+    const list=tocList.current;
+    if(virtualToc) {
+      const index=tocRows.findIndex(item=>item.id===active);
+      if(index<0)return;
+      list.scrollTop=index*tocRowHeight-(list.clientHeight-tocRowHeight)/2;
+    } else {
+      const selected=list.querySelector<HTMLElement>('[aria-current="true"]');
+      if(!selected)return;
+      const bounds=selected.getBoundingClientRect();
+      list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
+    }
+    setTocScroll(list.scrollTop);
     locatePending.current=false;
-  },[panel,active,tocQuery,layoutChange,detail?.chapters.length,tocOrder]);
+  },[panel,active,tocRows,virtualToc,layoutChange]);
+  useLayoutEffect(()=>{
+    if(tocFocus.current===null)return;
+    const next=tocList.current?.querySelector<HTMLButtonElement>(`[data-toc-index="${tocFocus.current}"]`);
+    if(next) {
+      next.focus({preventScroll:true});
+      tocFocus.current=null;
+    }
+  });
 
   const capture=useCallback((container:HTMLElement)=>{
     const anchor=readAnchor(container);
@@ -406,22 +450,20 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     setSpeaking(true);speakNext(0);
   };
 
-  const rows=detail?.chapters ?? [];
+  const chapters=rows??[];
   function downloadChapters(ids:string[]) {
     if(!ids.length){report('所选章节已离线');return;}
     void api.enqueue(bookId,ids).then(()=>report('已加入下载队列')).catch(error=>report(errorText(error)));
   }
   const contextActions:MenuAction[]=context?.chapter?[
     {label:'下载本章',disabled:!context.chapter.url||context.chapter.state==='ready',run:()=>downloadChapters([context.chapter!.id])},
-    {label:'从本章往后下载',disabled:detail?.book.source!=='web',run:()=>downloadChapters(rows.slice(rows.findIndex(row=>row.id===context.chapter!.id)).filter(row=>row.url&&row.state!=='ready').map(row=>row.id))},
+    {label:'从本章往后下载',disabled:detail?.book.source!=='web',run:()=>downloadChapters(chapters.slice(chapters.findIndex(row=>row.id===context.chapter!.id)).filter(row=>row.url&&row.state!=='ready').map(row=>row.id))},
     {label:context.chapter.read_at?'标记为未读':'标记为已读',run:()=>void markChapter(context.chapter!.id,!context.chapter!.read_at)}
   ]:context?[
     {label:'复制选中文字',disabled:!context.quote,run:()=>void api.copyText(context.quote??'').catch(error=>report(errorText(error)))},
     {label:context.quote?'添加笔记':'添加书签',run:()=>{setAutoScroll(false);setMarkAnchor({paragraph:context.paragraph??0,offset:0,percent:stableAnchor.current.percent});setMarkQuote(context.quote??'');setNote('');}}
   ]:[];
-  const tocRows=panel==='toc'?rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)):[];
-  if(tocOrder==='desc')tocRows.reverse();
-  const index=rows.findIndex(item=>item.id===active);
+  const index=chapters.findIndex(item=>item.id===active);
   const css={
     '--reading-font':fontFamilies[style.font], '--reading-size':style.size+'px',
     '--reading-line':style.line, '--reading-gap':style.gap+'em',
@@ -466,9 +508,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
           }}>{highlightLine(line,i)}</p>)}
           <div className="chapter-end">
             <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
-            <button className="secondary" aria-pressed={Boolean(rows[index]?.read_at)}
-              onClick={()=>void markChapter(chapter.id,!rows[index]?.read_at)}>{rows[index]?.read_at?'标为未读':'标为已读'}</button>
-            {index+1<rows.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
+            <button className="secondary" aria-pressed={Boolean(chapters[index]?.read_at)}
+              onClick={()=>void markChapter(chapter.id,!chapters[index]?.read_at)}>{chapters[index]?.read_at?'标为未读':'标为已读'}</button>
+            {index+1<chapters.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
           </div>
         </article>}
       </div>
@@ -481,14 +523,35 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
             <TocOrderSelect value={tocOrder} change={changeTocOrder}/>
             <button className="secondary locate-chapter" onClick={locateChapter}><LocateFixed size={15}/>定位当前章</button>
           </div>
-          <div className="reader-toc" ref={tocList}>{tocRows.map(item=>
-            <button key={item.id} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)} onContextMenu={event=>{event.preventDefault();setContext({x:event.clientX,y:event.clientY,chapter:item});}}>
-              <span className="reader-toc-title">{displayChinese(item.title,style.script)}{item.read_at&&<small className="toc-read">已读</small>}</span>
+          <div className={virtualToc?'reader-toc virtual-toc':'reader-toc'} ref={tocList}
+            onScroll={event=>{if(virtualToc)setTocScroll(event.currentTarget.scrollTop);}}
+            onKeyDown={event=>{
+              if(!virtualToc||!(event.target instanceof HTMLButtonElement))return;
+              const offset=Number(event.target.dataset.tocIndex);
+              const target=event.key==='Home'?0:event.key==='End'?tocRows.length-1:event.key==='ArrowDown'?offset+1:event.key==='ArrowUp'?offset-1:null;
+              if(target===null)return;
+              event.preventDefault();
+              event.stopPropagation();
+              const next=Math.max(0,Math.min(tocRows.length-1,target)),list=event.currentTarget;
+              const rowTop=next*tocRowHeight;
+              if(rowTop<list.scrollTop)list.scrollTop=rowTop;
+              else if(rowTop+tocRowHeight>list.scrollTop+list.clientHeight)list.scrollTop=rowTop+tocRowHeight-list.clientHeight;
+              const button=list.querySelector<HTMLButtonElement>(`[data-toc-index="${next}"]`);
+              if(button)button.focus({preventScroll:true});
+              else tocFocus.current=next;
+              setTocScroll(list.scrollTop);
+            }}>
+            {virtualToc&&<div aria-hidden="true" style={{height:tocStart*tocRowHeight}}/>}
+            {tocRows.slice(tocStart,tocEnd).map((item,offset)=>
+            <button key={item.id} data-toc-index={tocStart+offset} style={virtualToc?{height:tocRowHeight}:undefined} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)} onContextMenu={event=>{event.preventDefault();setContext({x:event.clientX,y:event.clientY,chapter:item});}}>
+              <span className="reader-toc-title" title={displayChinese(item.title,style.script)}>{displayChinese(item.title,style.script)}{item.read_at&&<small className="toc-read">已读</small>}</span>
               <small className="chapter-word-count" title={item.word_count===null?'下载后统计字数':'正文字数（不含空白）'}>{item.word_count===null?'—':item.word_count+'字'}</small>
               <span className="chapter-cache" role="img" aria-label={item.state==='ready'?'已下载':'未下载'} title={item.state==='ready'?'已下载，可离线阅读':item.state==='failed'?'下载失败，点击章节重试':'未下载，打开章节时下载'}>
                 {item.state==='ready'?<CircleCheck size={16} aria-hidden="true"/>:<Circle size={16} aria-hidden="true"/>}
               </span>
-            </button>)}</div>
+            </button>)}
+            {virtualToc&&<div aria-hidden="true" style={{height:(tocRows.length-tocEnd)*tocRowHeight}}/>}
+          </div>
           <div className="toc-resizer" role="separator" aria-label="调整目录宽度" aria-orientation="vertical" aria-valuemin={240} aria-valuemax={520} aria-valuenow={tocWidth} tabIndex={0}
             onPointerDown={event=>{
               if(event.button!==0)return;
@@ -520,8 +583,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     </div>
     <footer className="reader-bottom">
       <button className="reader-action" disabled={index<1||busy} onClick={()=>go(-1)}><ChevronLeft size={18}/>上一章</button>
-      <div className="reading-progress"><small>目录 {index>=0?index+1:0} / {rows.length}</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
-      <button className="reader-action" disabled={index<0||index+1>=rows.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
+      <div className="reading-progress"><small>目录 {index>=0?index+1:0} / {chapters.length}</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
+      <button className="reader-action" disabled={index<0||index+1>=chapters.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
     {context&&<ContextMenu x={context.x} y={context.y} actions={contextActions} close={()=>setContext(null)}/>}
     {markAnchor&&<Dialog title="添加书签" close={()=>{setMarkAnchor(null);setMarkQuote('');}}>
