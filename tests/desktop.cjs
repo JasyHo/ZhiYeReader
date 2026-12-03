@@ -5,6 +5,7 @@ const { join, resolve } = require('node:path');
 const { _electron } = require('playwright');
 const { novelFixture,coverPng } = require('./fixture.cjs');
 const { parseEpub } = require('../desktop/epub.cjs');
+const { AutomaticBackups } = require('../desktop/automatic-backups.cjs');
 
 const root=resolve(__dirname,'..');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -466,10 +467,25 @@ async function run() {
   await visible(page.getByText('书库备份已保存',{exact:true}));
   const previous=JSON.parse(await readFile(backup,'utf8'));
   assert.equal(previous.tables.books.length,4);
+  const backupManager=new AutomaticBackups(join(scratch,'profile'));
+  const snapshotsBefore=(await backupManager.list()).length;
+  const newBook=await page.evaluate(async()=>await window.readerApi.importFile('恢复前新增.txt',new TextEncoder().encode('第一章 纸页\n这本书用于验证恢复前能找回当天新增的内容。')));
   await dialogStub('open',backup);
+  await electron.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0});});
+  await button('恢复书库').click();
+  await waitFor(()=>button('恢复书库').isEnabled(),'restore cancellation returns control');
+  assert.equal((await backupManager.list()).length,snapshotsBefore);
+  assert.equal((await page.evaluate(()=>window.readerApi.books())).some(book=>book.id===newBook.id),true);
   await dialogStub('confirm','');
   await button('恢复书库').click();
-  await visible(page.getByText('书库已恢复',{exact:true}));
+  await visible(page.getByText('书库已恢复，恢复前的书库也已自动备份',{exact:true}));
+  assert.equal((await page.evaluate(()=>window.readerApi.books())).some(book=>book.id===newBook.id),false);
+  const safetyCopies=await backupManager.list();
+  assert.equal(safetyCopies.length,snapshotsBefore+1);
+  assert.equal(safetyCopies[0].reason,'restore');
+  assert.ok((await backupManager.read(safetyCopies[0].id)).tables.books.some(book=>book.id===newBook.id));
+  await visible(page.locator('.automatic-backup').getByText('恢复前备份',{exact:true}));
+  await page.screenshot({path:join(outputs,'161-restore.png')});
   log('切换备用书源、分页合并在阅读页可见、文件备份与恢复');
 
   await electron.close();electron=null;

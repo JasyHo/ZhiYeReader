@@ -4,6 +4,7 @@ const {tmpdir}=require('node:os');
 const {join,resolve,dirname}=require('node:path');
 const {_electron}=require('playwright');
 const {coverPng}=require('./fixture.cjs');
+const {version}=require('../package.json');
 const root=resolve(__dirname,'..');
 const option=name=>process.argv.find(value=>value.startsWith('--'+name+'='))?.slice(name.length+3);
 const oldExe=resolve(root,option('from-exe')||'release/1.5.0-search-trial-86abfd1/ZhiYeReader-win32-x64/ZhiYeReader.exe');
@@ -33,9 +34,9 @@ async function run() {
     return {id:saved.id,chapter:chapter.id,body:(await api.chapter(chapter.id,false)).paragraphs};
   },'data:image/png;base64,'+coverPng.toString('base64'));
   await close();await launch(target);
-  assert.equal(await app.evaluate(({app})=>app.getVersion()),'1.6.0');
+  assert.equal(await app.evaluate(({app})=>app.getVersion()),version);
   let entries=await page.evaluate(()=>window.readerApi.automaticBackups());
-  assert.equal(entries.length,1);assert.equal(entries[0].reason,'upgrade');assert.equal(entries[0].toVersion,'1.6.0');
+  assert.equal(entries.length,1);assert.equal(entries[0].reason,'upgrade');assert.equal(entries[0].toVersion,version);
   async function retained() {
     return page.evaluate(async old=>{
       const api=window.readerApi,detail=await api.detail(old.id);
@@ -45,7 +46,7 @@ async function run() {
   }
   const kept=await retained();assert.equal(kept.offset,2);assert.equal(kept.paragraph,1);assert.equal(kept.read,true);
   assert.equal(kept.note,'升级保留笔记');assert.equal(kept.style.size,24);assert.equal(kept.style.theme,'custom');assert.deepEqual(kept.body,old.body);
-  console.log('PASS 实际 1.5.0 书库升级至 1.6.0，正文、进度、背景、笔记和已读保留，迁移前生成快照');
+  console.log('PASS 旧程序书库升级至 '+version+'，正文、进度、背景、笔记和已读保留，迁移前生成快照');
   await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('heading',{name:'升级自动备份',exact:true}).waitFor();
   await page.evaluate(id=>window.readerApi.deleteBook(id),old.id);

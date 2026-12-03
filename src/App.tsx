@@ -124,11 +124,19 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
   function update(next:Style) {
     setStyle(next);void api.saveStyle(null,next).catch(error=>report(errorText(error)));
   }
+  async function refreshAfterRestore() {
+    const [savedStyle,autoCheck,backups]=await Promise.all([api.style(null),api.autoCheck(),api.automaticBackups()]);
+    setStyle(savedStyle.style);
+    setAutomatic(autoCheck);
+    setSnapshots(backups);
+    restored();
+    report('书库已恢复，恢复前的书库也已自动备份');
+  }
   async function backup(restore:boolean) {
     setBusy(true);
     try {
       if(restore) {
-        if(await api.restore()){setStyle((await api.style(null)).style);restored();report('书库已恢复');}
+        if(await api.restore())await refreshAfterRestore();
       } else if(await api.backup()) report('书库备份已保存');
     } catch(error) {report(errorText(error));}
     finally {setBusy(false);}
@@ -145,10 +153,7 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
   async function restoreSnapshot(id:string) {
     setBusy(true);
     try {
-      if(await api.restoreAutomaticBackup(id)) {
-        setStyle((await api.style(null)).style);setAutomatic(await api.autoCheck());restored();report('书库已恢复，恢复前的书库也已自动备份');
-      }
-      setSnapshots(await api.automaticBackups());
+      if(await api.restoreAutomaticBackup(id))await refreshAfterRestore();
     } catch(error) {report(errorText(error));}
     finally {setBusy(false);}
   }

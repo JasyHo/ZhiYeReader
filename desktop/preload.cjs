@@ -7,7 +7,7 @@ const methods = [
   'backup','restore','automaticBackups','openAutomaticBackups','restoreAutomaticBackup','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];
 const pendingWrites=new Set();
-const writes=new Set(['progress','readTime','saveStyle','saveWorkspaceTabs','setRead','addMark','deleteMark']);
+const writes=new Set(['progress','readTime','saveStyle','saveWorkspaceTabs','setRead','addMark','deleteMark','restore','restoreAutomaticBackup']);
 let beforeClose;
 ipcRenderer.on('reader:prepare-close',async (_event,request)=>{
   try {

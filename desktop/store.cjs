@@ -9,6 +9,7 @@ const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
 const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32, preloadCount: 2 });
 const themes = ['paper', 'white', 'green', 'night', 'custom'];
 const fonts = ['song', 'hei', 'kai', 'system'];
+const backupTableVersions={chapter_reads:2,collections:3,collection_books:3};
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
   chapters: ['id','book_id','origin','ordinal','title','url','body','state','error','word_count','updated_at'],
@@ -411,14 +412,19 @@ class Library {
     return { format: 'zhiye-library', version: 3, tables };
   }
 
-  restore(backup) {
+  validateBackup(backup) {
     if (backup?.format !== 'zhiye-library' || ![1,2,3].includes(backup.version) || !backup.tables) throw new Error('这不是有效的纸页备份。');
+    for (const name of Object.keys(tabs)) {
+      if (backup.version >= (backupTableVersions[name] ?? 1) && !Array.isArray(backup.tables[name])) throw new Error('备份缺少 ' + name + ' 数据。');
+    }
+  }
+
+  restore(backup) {
+    this.validateBackup(backup);
     return this.transaction(() => {
       for (const name of Object.keys(tabs).reverse()) this.run('DELETE FROM ' + name);
       for (const [name,columns] of Object.entries(tabs)) {
-        const introduced={chapter_reads:2,collections:3,collection_books:3};
-        const rows = backup.version < (introduced[name] ?? 1) ? [] : backup.tables[name];
-        if (!Array.isArray(rows)) throw new Error('备份缺少 ' + name + ' 数据。');
+        const rows = backup.version < (backupTableVersions[name] ?? 1) ? [] : backup.tables[name];
         const statement = this.db.prepare('INSERT INTO ' + name + '(' + columns.join(',') + ') VALUES(' + columns.map(() => '?').join(',') + ')');
         for (const row of rows) {
           if (name === 'chapters' && row.body !== null &&

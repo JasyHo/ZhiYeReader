@@ -86,6 +86,37 @@ async function saveFile(filename, extension, bytes) {
   return result.filePath;
 }
 
+async function restoreWithSafetyCopy(load, title, message) {
+  if (restoring) throw new Error('正在恢复书库，请稍候。');
+  restoring = true;
+  try {
+    const snapshot = await load();
+    if (snapshot === undefined) return false;
+    library.validateBackup(snapshot);
+    const choice = await dialog.showMessageBox(window, {
+      type: 'warning', buttons: ['取消', '备份当前书库并恢复'], defaultId: 0, cancelId: 0,
+      title, message, detail: '恢复前会先备份当前书库，可在设置里的升级自动备份中找回。'
+    });
+    if (choice.response !== 1) return false;
+    const ensureIdle = () => {
+      if (downloads.active.size || checking) throw new Error('请等待下载和更新检查完成后再恢复。');
+    };
+    ensureIdle();
+    const before = library.get('SELECT total_changes() AS count').count;
+    try {
+      await automaticBackups.snapshot('restore', app.getVersion(), app.getVersion());
+    } catch (error) {
+      throw new Error('无法备份当前书库，已取消恢复：' + error.message);
+    }
+    ensureIdle();
+    if (library.get('SELECT total_changes() AS count').count !== before) throw new Error('备份期间书库有变化，请重新恢复。');
+    library.restore(snapshot);
+    return true;
+  } finally {
+    restoring = false;
+  }
+}
+
 async function autoUpdate() {
   if (checking || !library?.getSetting('auto-update',false)) return 0;
   checking=true;
@@ -268,31 +299,19 @@ function handlers() {
     openAutomaticBackups: async () => {
       await mkdir(automaticBackups.folder,{recursive:true});return shell.openPath(automaticBackups.folder);
     },
-    restoreAutomaticBackup: async id => {
-      if(restoring)throw new Error('正在恢复书库，请稍候。');
-      restoring=true;
-      try {
-        const snapshot=await automaticBackups.read(id);
-        const choice=await dialog.showMessageBox(window,{type:'warning',buttons:['取消','备份当前书库并恢复'],defaultId:0,cancelId:0,
-          title:'恢复自动备份',message:'用这份自动备份替换当前书库？',detail:'恢复前会先备份当前书库，最近五份自动备份会保留。'});
-        if(choice.response!==1)return false;
-        if(downloads.active.size||checking)throw new Error('请等待下载和更新检查完成后再恢复。');
-        await automaticBackups.snapshot('restore',app.getVersion(),app.getVersion());
-        if(downloads.active.size||checking)throw new Error('请等待下载和更新检查完成后再恢复。');
-        library.restore(snapshot);return true;
-      } finally {restoring=false;}
-    },
-    restore: async () => {
+    restoreAutomaticBackup: id => restoreWithSafetyCopy(
+      () => automaticBackups.read(id), '恢复自动备份', '用这份自动备份替换当前书库？'
+    ),
+    restore: () => restoreWithSafetyCopy(async () => {
       const file = await pickFiles([{ name: '纸页备份', extensions: ['json'] }]);
-      if (!file) return false;
-      const choice = await dialog.showMessageBox(window, { type: 'warning', buttons: ['取消','替换并恢复'],
-        defaultId: 0, cancelId: 0, title: '恢复书库', message: '用这个备份替换当前书库？' });
-      if (choice.response !== 1) return false;
-      if (downloads.active.size) throw new Error('请等待正在下载的章节完成后再恢复。');
+      if (!file) return;
       if ((await stat(file)).size > 256 * 1024 * 1024) throw new Error('备份文件超过 256 MB。');
-      library.restore(JSON.parse(await readFile(file, 'utf8')));
-      return true;
-    },
+      try { return JSON.parse(await readFile(file, 'utf8')); }
+      catch (error) {
+        if (error instanceof SyntaxError) throw new Error('备份文件不是有效的 JSON。');
+        throw error;
+      }
+    }, '恢复书库', '用选中的 JSON 备份替换当前书库？'),
     exportBook: async (bookId, format) => {
       const book = library.detail(bookId).book;
       if (!['txt','epub'].includes(format)) throw new Error('请选择 TXT 或 EPUB。');
