@@ -7,6 +7,7 @@ const {searchStreamFixture,streamSource}=require('./search-stream-fixture.cjs');
 
 const root=resolve(__dirname,'..'),outputs=join(root,'test-results');
 const fixture=searchStreamFixture(),demo=process.argv.includes('--preview');
+const exe=process.argv.find(value=>value.startsWith('--exe='))?.slice(6);
 const title='潮汐邮局',author='林汀',first='第一章 等潮的人',second='第二章 没有地址的信',third='第三章 灯塔之约';
 let app,profile,page;
 const errors=[];
@@ -16,7 +17,7 @@ const visible=locator=>locator.waitFor({state:'visible',timeout:12000});
 const shelfNames=()=>page.evaluate(async()=> (await window.readerApi.books()).map(book=>book.title));
 const detail=()=>page.locator('.book-page');
 const importing=()=>page.getByRole('dialog',{name:'导入图书'});
-const shot=name=>page.screenshot({path:join(outputs,'161-'+name+'.png')});
+const shot=name=>page.screenshot({path:join(outputs,(exe?'packaged-':'')+'161-'+name+'.png')});
 
 async function openSearch() {
   await nav('在线搜书').click();
@@ -37,11 +38,27 @@ async function run() {
   fixture.state.chapters.set('tide-2','送信的人没有敲门。他把一枚旧邮戳搁在柜台上，朝海那边看了一眼。\n\n从邮局的窗子看出去，灯塔正从晨雾里慢慢显露。\n\n阿闻翻开登记簿，把空着的那一行留给了今天。');
   fixture.state.chapters.set('tide-3','灯塔亮起的那一刻，他才明白那封没有地址的信可以交给谁。');
   profile=await mkdtemp(join(tmpdir(),'zhiye-shelf-preview-'));
-  app=await _electron.launch({args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:profile,ZHIYE_TEST_ORIGIN:origin},timeout:25000});
+  app=await _electron.launch(exe
+    ?{executablePath:resolve(root,exe),args:['--user-data-dir='+profile],timeout:25000}
+    :{args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:profile,ZHIYE_TEST_ORIGIN:origin},timeout:25000});
   page=await app.firstWindow();
   if(!demo)await page.setViewportSize({width:1320,height:850});
   page.on('pageerror',error=>errors.push(error.message));
   await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
+  assert.equal(await page.evaluate(()=>window.readerApi.dataLocation()),profile);
+  if(exe) {
+    // Allow the local fixture in this isolated test process only.
+    await app.evaluate(({app},origin)=>{
+      const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json');
+      const {SourceRegistry}=load('./desktop/book-sources.cjs');
+      const {createFetcher}=load('./desktop/sources.cjs');
+      const original=SourceRegistry.prototype.search;
+      SourceRegistry.prototype.search=function(...args) {
+        this.fetchPage=createFetcher({localOrigin:origin});
+        return original.apply(this,args);
+      };
+    },origin);
+  }
   const source=streamSource(origin,fixtureName);
   source.bookSourceName='本地演示书源';
   source.ruleBookInfo={name:'title',author:'author',intro:'description'};
