@@ -5,15 +5,27 @@ const {tmpdir}=require('node:os');
 const {_electron}=require('playwright');
 const {searchStreamFixture,streamSource}=require('./search-stream-fixture.cjs');
 const root=resolve(__dirname,'..'),fixture=searchStreamFixture(),errors=[];
+const exeArg=process.argv.find(value=>value.startsWith('--exe='));
+const executablePath=exeArg?resolve(exeArg.slice(6)):undefined;
 let app,page,profile;
 const shown=item=>item.waitFor({state:'visible',timeout:10000});
 const nav=name=>page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name,exact:true});
 async function run() {
   profile=await mkdtemp(join(tmpdir(),'zhiye-search160-'));const origin=await fixture.start();
-  app=await _electron.launch({args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:profile,ZHIYE_TEST_ORIGIN:origin},timeout:25000});
+  app=await _electron.launch(executablePath?{executablePath,args:['--user-data-dir='+profile],timeout:25000}:
+    {args:[root],env:{...process.env,ZHIYE_TEST:'1',ZHIYE_TEST_DATA:profile,ZHIYE_TEST_ORIGIN:origin},timeout:25000});
   page=await app.firstWindow();await page.setViewportSize({width:1320,height:850});
   page.on('pageerror',error=>errors.push(error.message));
   await shown(page.getByRole('heading',{name:'我的书架',exact:true}));
+  if(executablePath) {
+    // Permit the local fixture only in this disposable test process.
+    await app.evaluate(({app},origin)=>{
+      const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/package.json');
+      const {SourceRegistry}=load('./desktop/book-sources.cjs'),{createFetcher}=load('./desktop/sources.cjs');
+      const original=SourceRegistry.prototype.search;
+      SourceRegistry.prototype.search=function(...args){this.fetchPage=createFetcher({localOrigin:origin});return original.apply(this,args);};
+    },origin);
+  }
   await page.evaluate(async defs=>{for(const source of await window.readerApi.sources())if(source.enabled)await window.readerApi.sourceEnabled(source.id,false);await window.readerApi.saveSources(JSON.stringify(defs),null);},['fast','slow'].map(name=>streamSource(origin,name)));
   fixture.state.books.set('fast:海边',[{title:'山间夜话',author:'丙',url:'/book/fast'}, {title:'海阔天边',author:'丙',url:'/book/fast'},
     {title:'海边的故事',author:'乙',url:'/book/fast-story'},...Array.from({length:35},(_,i)=>({title:'其他作品'+i,author:'丙',url:'/book/fast-'+i}))]);
@@ -42,7 +54,7 @@ async function run() {
   await shown(page.getByRole('button',{name:'海边',exact:true}));
   await page.getByRole('button',{name:'清空搜索历史',exact:true}).click();
   assert.equal(await page.evaluate(()=>localStorage.getItem('online-search-history')),'[]');
-  await mkdir(join(root,'test-results'),{recursive:true});await page.screenshot({path:join(root,'test-results','search160-ranking-groups.png')});
+  await mkdir(join(root,'test-results'),{recursive:true});await page.screenshot({path:join(root,'test-results',executablePath?'packaged160-search-ranking.png':'search160-ranking-groups.png')});
   await nav('书源管理').click();await shown(page.getByText(/搜索成功 1 \/ 1/u).first());
   assert.deepEqual(errors,[]);
   console.log('PASS 相关性逐步重排、同书多源选择、模糊结果保留、返回保留查询与滚动、搜索历史清空');
