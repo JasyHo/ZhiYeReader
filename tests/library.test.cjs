@@ -108,6 +108,26 @@ test('自定义背景：样式隔离、重开与备份恢复，旧设置和无�
   assert.equal(validStyle({theme:'green'}).backgroundImage,'');
 });
 
+test('阅读排版和上传字体随全局、单书与备份保存，旧设置补全且越界值截断',t=>{
+  const {database}=testDatabase(t);
+  const {id}=database.add(sampleBook());
+  const fontData='data:font/ttf;base64,'+Buffer.from([0,1,0,0,0,0,0,0]).toString('base64');
+  database.putStyle(null,{font:'custom',fontData,fontName:'本地字体.ttf',titleSize:42,titleTop:80,titleAlign:'center',topSize:22,letterSpacing:1.2,metadataVisible:false,backgroundFit:'tile',backgroundOpacity:0.4});
+  database.putStyle(id,{titleSize:24,titleAlign:'right'});
+  const snapshot=database.backup();
+  database.putStyle(null,{});
+  database.restore(snapshot);
+  const global=database.getStyle(null).style;
+  assert.equal(global.fontData,fontData);assert.equal(global.font,'custom');
+  assert.equal(global.titleAlign,'center');assert.equal(global.titleTop,80);
+  assert.equal(global.topSize,22);assert.equal(global.metadataVisible,false);
+  assert.equal(database.getStyle(id).style.titleAlign,'right');
+  assert.equal(validStyle({size:20}).titleSize,32.4);
+  assert.equal(validStyle({font:'custom',fontData:'data:font/ttf;base64,aW52YWxpZA=='}).font,'song');
+  const clamped=validStyle({titleSize:200,titleTop:-10,topSize:100,letterSpacing:-2,backgroundOpacity:2});
+  assert.deepEqual([clamped.titleSize,clamped.titleTop,clamped.topSize,clamped.letterSpacing,clamped.backgroundOpacity],[64,0,28,0,1]);
+});
+
 test('章节信息：按正文统计、旧书库补算、目录刷新、清缓存及新旧备份恢复',t=>{
   const {database,path}=testDatabase(t);
   const manifest={key:'web:metadata',source:'web',title:'章节验收',author:'作者',categories:'',description:'',url:'https://example.com/book',

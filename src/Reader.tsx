@@ -24,6 +24,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [chapter,setChapter]=useState<ReadChapter>();
   const [active,setActive]=useState('');
   const [style,setStyle]=useState<Style>(defaultStyle);
+  const [customFont,setCustomFont]=useState<{data:string;family:string}>();
   const [own,setOwn]=useState(false);
   const [panel,setPanel]=useState<'style'|'toc'|'find'|'marks'|null>(null);
   const [query,setQuery]=useState('');
@@ -302,6 +303,21 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     void api.saveStyle(scope?bookId:null,next).catch(error=>report(errorText(error)));
   };
 
+  useEffect(()=>{
+    if(style.font!=='custom'||!style.fontData)return;
+    let active=true;
+    const family='reader-font-'+crypto.randomUUID();
+    const face=new FontFace(family,'url("'+style.fontData+'")');
+    void face.load().then(()=>{
+      if(!active)return;
+      if(scroller.current&&readyRef.current)nextAnchor.current=capture(scroller.current);
+      document.fonts.add(face);
+      setCustomFont({data:style.fontData,family});
+      setLayoutChange(value=>value+1);
+    }).catch(()=>{if(active)report('自定义字体加载失败，已使用宋体显示。');});
+    return ()=>{active=false;document.fonts.delete(face);};
+  },[style.font,style.fontData,capture,report]);
+
   function resizeToc(width:number) {
     const next=Math.round(Math.max(240,Math.min(520,width)));
     if(next===tocWidth)return;
@@ -469,10 +485,18 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   ]:[];
   const index=chapters.findIndex(item=>item.id===active);
   const css={
-    '--reading-font':fontFamilies[style.font], '--reading-size':style.size+'px',
+    '--reading-font':style.font==='custom'
+      ?customFont?.data===style.fontData?'"'+customFont.family+'",'+fontFamilies.song:fontFamilies.song
+      :fontFamilies[style.font], '--reading-size':style.size+'px',
     '--reading-line':style.line, '--reading-gap':style.gap+'em',
     '--reading-indent':style.indent?'2em':'0', '--reading-width':style.width+'px',
     '--reading-background':style.theme==='custom'&&style.backgroundImage?`url("${style.backgroundImage}")`:'none',
+    '--chapter-title-size':style.titleSize+'px','--chapter-title-top':style.titleTop+'px',
+    '--chapter-title-align':style.titleAlign,'--reader-nav-size':style.topSize+'px',
+    '--reading-letter-spacing':style.letterSpacing+'px',
+    '--background-size':style.backgroundFit==='tile'?'auto':style.backgroundFit,
+    '--background-repeat':style.backgroundFit==='tile'?'repeat':'no-repeat',
+    '--background-mask':'rgba(242,234,215,'+style.backgroundOpacity+')',
     '--toc-width':tocWidth+'px'
   } as CSSProperties;
   return <section className={'reader theme-'+style.theme} data-testid="reader" style={css}>
@@ -502,7 +526,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         {problem&&<div className="reader-message"><p role="alert">{problem}</p><button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button></div>}
         {chapter&&shown&&<article className="reader-article">
           <h1>{displayChinese(chapter.title,style.script)}</h1>
-          <div className="chapter-metadata" aria-label="章节信息">
+          <div className="chapter-metadata" aria-label="章节信息" hidden={!style.metadataVisible}>
             {detail?.book.title&&<span title="作品"><BookOpen size={14} aria-hidden="true"/>{displayChinese(detail.book.title,style.script)}</span>}
             {detail?.book.author&&<span title="作者"><Feather size={14} aria-hidden="true"/>{displayChinese(detail.book.author,style.script)}</span>}
             {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}

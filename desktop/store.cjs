@@ -7,9 +7,16 @@ const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 const { sameWork } = require('../shared/search.mjs');
 const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
 
-const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32, preloadCount: 2 });
+const defaults = Object.freeze({
+  font:'song', fontData:'', fontName:'',
+  size:20, line:1.85, gap:0.8, indent:true, width:740,
+  titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
+  letterSpacing:0, metadataVisible:true,
+  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
+  mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+});
 const themes = ['paper', 'white', 'green', 'night', 'custom'];
-const fonts = ['song', 'hei', 'kai', 'system'];
+const fonts = ['song', 'hei', 'kai', 'system', 'custom'];
 const backupTableVersions={chapter_reads:2,collections:3,collection_books:3};
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
@@ -32,11 +39,22 @@ function validStyle(value = {}) {
       /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/iu.test(value.backgroundImage)) result.backgroundImage = value.backgroundImage;
   if (result.theme === 'custom' && !result.backgroundImage) result.theme = 'paper';
   if (fonts.includes(value.font)) result.font = value.font;
+  if(typeof value.fontData==='string'&&value.fontData.length<=28*1024*1024&&/^data:font\/(?:ttf|otf|woff2?);base64,[a-z0-9+/]+=*$/iu.test(value.fontData)) {
+    const signature=Buffer.from(value.fontData.split(',')[1],'base64').subarray(0,4);
+    if(signature.equals(Buffer.from([0,1,0,0]))||['OTTO','wOFF','wOF2'].includes(signature.toString('ascii'))) {
+      result.fontData=value.fontData;
+      result.fontName=String(value.fontName??'自定义字体').slice(0,120);
+    }
+  }
+  if(result.font==='custom'&&!result.fontData)result.font='song';
+  if(['left','center','right'].includes(value.titleAlign))result.titleAlign=value.titleAlign;
+  if(['cover','contain','tile'].includes(value.backgroundFit))result.backgroundFit=value.backgroundFit;
+  if(typeof value.metadataVisible==='boolean')result.metadataVisible=value.metadataVisible;
   if (value.mode === 'page') result.mode = 'page';
   if (['simplified','traditional'].includes(value.script)) result.script = value.script;
   if (typeof value.indent === 'boolean') result.indent = value.indent;
   if (Number.isFinite(value.preloadCount)) result.preloadCount=Math.max(0,Math.min(3,Math.floor(value.preloadCount)));
-  for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120]]) {
+  for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120],['titleSize',18,64],['titleTop',0,160],['topSize',12,28],['letterSpacing',0,5],['backgroundOpacity',0,1]]) {
     if (Number.isFinite(value[key])) result[key] = Math.max(min, Math.min(max, value[key]));
   }
   return result;
