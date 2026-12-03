@@ -1,5 +1,30 @@
 const { fetchChapter } = require('./sources.cjs');
 
+function comparableBody(paragraphs) {
+  return paragraphs.join('').normalize('NFKC').replace(/\s+/gu,'');
+}
+
+function verifyChapter(library, id, paragraphs) {
+  const text = comparableBody(paragraphs);
+  if (!text) throw new Error('本章没有可读正文。');
+  if (text.length <= 240) {
+    if (/^(?:请(?:先)?(?:完成|输入|通过)(?:安全|人机|滑块)?(?:验证码|验证)|安全验证|人机验证|访问验证|正在验证您的浏览器|verifyyouarehuman)/iu.test(text)) {
+      throw new Error('书源返回了验证页面，本章尚未下载。请重试或更换书源。');
+    }
+    if (/^(?:请(?:先)?(?:登录|登陆|登入)(?:后|再|以|才能|账户|账号|阅读)|登录后(?:方可|才能|可|继续)(?:阅读|查看)|您(?:还)?未登录|pleaselogin(?:to|before)read)/iu.test(text)) {
+      throw new Error('书源要求登录，本章尚未下载。请更换可访问的书源。');
+    }
+  }
+  // Brief notices can legitimately repeat. Only flag full, identical bodies in adjacent chapters.
+  if (text.length < 100) return;
+  const neighbors = library.all(`SELECT neighbor.title,neighbor.body FROM chapters current
+    JOIN chapters neighbor ON neighbor.book_id=current.book_id
+    AND neighbor.ordinal BETWEEN current.ordinal-1 AND current.ordinal+1
+    WHERE current.id=? AND neighbor.id<>current.id AND neighbor.body IS NOT NULL`,id);
+  const repeated = neighbors.find(row=>comparableBody(JSON.parse(row.body))===text);
+  if (repeated) throw new Error('正文与相邻章节《'+repeated.title+'》重复，本章尚未下载。请重试或更换书源。');
+}
+
 class Downloads {
   constructor(library, fetchHtml, delay = 350, loadChapter = item=>fetchChapter(item.url,fetchHtml)) {
     this.library = library;
@@ -81,6 +106,7 @@ class Downloads {
         const chapter = await this.loadChapter(item);
         if (this.closed) return;
         lib.transaction(() => {
+          verifyChapter(lib,item.id,chapter.paragraphs);
           lib.setBody(item.id, chapter.paragraphs,chapter);
           lib.run("UPDATE jobs SET state='done',error='' WHERE chapter_id=?", item.id);
         });
