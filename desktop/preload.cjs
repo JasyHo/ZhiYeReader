@@ -4,7 +4,7 @@ const methods = [
   'chapter','preload','enqueue','jobs','jobAction','refresh','addEdition','switchEdition','clearDownloads',
   'progress','style','saveStyle','search','marks','addMark','deleteMark','readTime','copyText',
   'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','startOnlineSearch','cancelOnlineSearch','previewSource',
-  'backup','restore','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
+  'backup','restore','automaticBackups','openAutomaticBackups','restoreAutomaticBackup','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];
 const pendingWrites=new Set();
 const writes=new Set(['progress','readTime','saveStyle','saveWorkspaceTabs','setRead','addMark','deleteMark']);

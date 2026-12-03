@@ -321,6 +321,8 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .chapter-metadata svg { flex-shrink: 0; }
 .reader-article p { text-indent: var(--reading-indent); margin-bottom: var(--reading-gap); overflow-wrap: anywhere; line-break: strict; font-feature-settings: normal; }
 .reader-highlight { color:inherit; background:#edcc5780; border-radius:2px; }
+.automatic-backup { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 0; border-bottom:1px solid var(--line); }
+.automatic-backup small { display:block; color:var(--muted); margin-top:4px; }
 .reader-highlight.current-hit { outline:2px solid var(--read-muted); outline-offset:1px; }
 .reader-find-nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
 .reader-find-nav > span { width:100%; color:var(--read-muted); }

@@ -14,11 +14,14 @@ const { discover } = require('./discover.cjs');
 const { SourceRegistry, DEFAULT_ID } = require('./book-sources.cjs');
 const { MAX_SOURCE_JSON } = require('./source-link.cjs');
 const { searchWeb } = require('./web-search.cjs');
+const {AutomaticBackups}=require('./automatic-backups.cjs');
 
 let window;
 let library;
 let downloads;
 let sourceRegistry;
+let automaticBackups;
+let restoring=false;
 let autoTimer;
 let checking=false;
 let closeApproved=false;
@@ -261,6 +264,24 @@ function handlers() {
       }
     },
     backup: async () => saveFile('纸页书库备份.json', 'json', JSON.stringify(library.backup())),
+    automaticBackups: () => automaticBackups.list(),
+    openAutomaticBackups: async () => {
+      await mkdir(automaticBackups.folder,{recursive:true});return shell.openPath(automaticBackups.folder);
+    },
+    restoreAutomaticBackup: async id => {
+      if(restoring)throw new Error('正在恢复书库，请稍候。');
+      restoring=true;
+      try {
+        const snapshot=await automaticBackups.read(id);
+        const choice=await dialog.showMessageBox(window,{type:'warning',buttons:['取消','备份当前书库并恢复'],defaultId:0,cancelId:0,
+          title:'恢复自动备份',message:'用这份自动备份替换当前书库？',detail:'恢复前会先备份当前书库，最近五份自动备份会保留。'});
+        if(choice.response!==1)return false;
+        if(downloads.active.size||checking)throw new Error('请等待下载和更新检查完成后再恢复。');
+        await automaticBackups.snapshot('restore',app.getVersion(),app.getVersion());
+        if(downloads.active.size||checking)throw new Error('请等待下载和更新检查完成后再恢复。');
+        library.restore(snapshot);return true;
+      } finally {restoring=false;}
+    },
     restore: async () => {
       const file = await pickFiles([{ name: '纸页备份', extensions: ['json'] }]);
       if (!file) return false;
@@ -331,7 +352,10 @@ const lock = testing || app.requestSingleInstanceLock();
 if (!lock) app.quit();
 else app.whenReady().then(async () => {
   await mkdir(app.getPath('userData'), { recursive: true });
+  automaticBackups=new AutomaticBackups(app.getPath('userData'));
+  await automaticBackups.prepareUpgrade(app.getVersion());
   library = new Library(join(app.getPath('userData'),'library.sqlite'));
+  await automaticBackups.recordVersion(app.getVersion());
   sourceRegistry = new SourceRegistry(library,fetchHtml);
   downloads = new Downloads(library, fetchHtml, testing ? 20 : 400,item=>sourceRegistry.chapter(item));
   Object.entries(handlers()).forEach(([key, handler]) => {
@@ -348,7 +372,7 @@ else app.whenReady().then(async () => {
     if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.focus(); }
   });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-}).catch(error => { console.error(error); app.exit(1); });
+}).catch(error => { console.error(error);dialog.showErrorBox('书库打开失败',error.message+'\n未能完成书库保护或初始化，请保留数据目录后重试。');app.exit(1); });
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit',event=>{
   if(window&&!window.isDestroyed()&&!closeApproved) {event.preventDefault();prepareClose();}

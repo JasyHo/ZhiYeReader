@@ -31,6 +31,7 @@ type SavedStyle = { style: Style; own: boolean };
 type BookEdit = Partial<Pick<Book,'title' | 'author' | 'categories' | 'description' | 'state' | 'pinned'>>;
 type SavedBook = { id: string; added: number; existing: boolean };
 
+export type AutomaticBackup={id:string;created:number;reason:'upgrade'|'restore';fromVersion:string|null;toVersion:string;size:number};
 interface ReaderApi {
   onBeforeClose(callback:()=>Promise<void>):()=>void;
   books(): Promise<Book[]>;
@@ -96,6 +97,9 @@ interface ReaderApi {
   readTime(book: string, seconds: number): Promise<void>;
   backup(): Promise<string | null>;
   restore(): Promise<boolean>;
+  automaticBackups():Promise<AutomaticBackup[]>;
+  openAutomaticBackups():Promise<string>;
+  restoreAutomaticBackup(id:string):Promise<boolean>;
   exportBook(book: string, format: 'txt' | 'epub'): Promise<string | null>;
   openLink(url: string): Promise<void>;
   fullscreen(): Promise<boolean>;

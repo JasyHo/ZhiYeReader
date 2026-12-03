@@ -8,7 +8,7 @@ import { SourceManager } from './SourceManager';
 import { ReadingTabs } from './ReadingTabs';
 import { CollectionManager } from './Collections';
 import { Cover, Empty, formatDate, formatSize, StyleControls } from './components';
-import { api, defaultStyle,errorText,sourceLabel,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
+import { api, defaultStyle,errorText,sourceLabel,type AutomaticBackup,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
 
 type Page='shelf'|'discover'|'online'|'sources'|'downloads'|'settings';
 type Filter='all'|Book['state'];
@@ -113,11 +113,13 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
   const [style,setStyle]=useState(defaultStyle);
   const [folder,setFolder]=useState('');
   const [automatic,setAutomatic]=useState(false);
+  const [snapshots,setSnapshots]=useState<AutomaticBackup[]>([]);
   const [busy,setBusy]=useState(false);
   useEffect(()=>{
     void api.style(null).then(value=>setStyle(value.style)).catch(error=>report(errorText(error)));
     void api.dataLocation().then(setFolder).catch(error=>report(errorText(error)));
     void api.autoCheck().then(setAutomatic).catch(error=>report(errorText(error)));
+    void api.automaticBackups().then(setSnapshots).catch(error=>report(errorText(error)));
   },[report]);
   function update(next:Style) {
     setStyle(next);void api.saveStyle(null,next).catch(error=>report(errorText(error)));
@@ -140,6 +142,16 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
     } catch(error) {report(errorText(error));}
   }
   const seconds=books.reduce((sum,book)=>sum+book.seconds,0);
+  async function restoreSnapshot(id:string) {
+    setBusy(true);
+    try {
+      if(await api.restoreAutomaticBackup(id)) {
+        setStyle((await api.style(null)).style);setAutomatic(await api.autoCheck());restored();report('书库已恢复，恢复前的书库也已自动备份');
+      }
+      setSnapshots(await api.automaticBackups());
+    } catch(error) {report(errorText(error));}
+    finally {setBusy(false);}
+  }
   const bytes=books.reduce((sum,book)=>sum+book.bytes,0);
   return <section className="content">
     <div className="page-heading"><h1>设置</h1><p>调整默认排版，管理本机书库。</p></div>
@@ -150,6 +162,16 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
           <div className="actions"><button className="secondary" onClick={()=>void api.openDataLocation().then(message=>{if(message)report(message);}).catch(error=>report(errorText(error)))}><Folder size={17}/>打开数据目录</button>
           <button className="secondary" disabled={busy} onClick={()=>void backup(false)}>备份书库</button>
           <button className="secondary" disabled={busy} onClick={()=>void backup(true)}>恢复书库</button></div>
+        </section>
+        <section className="paper-card automatic-backups"><h2>升级自动备份</h2>
+          <p className="muted">新版首次打开已有书库前自动备份，保留最近 5 份。恢复前也会保存当前书库。</p>
+          <button className="secondary" onClick={()=>void api.openAutomaticBackups().then(message=>{if(message)report(message);}).catch(error=>report(errorText(error)))}>打开自动备份目录</button>
+          {!snapshots.length&&<p className="muted">暂无自动备份。首次建立的新书库无需升级备份，也可随时手动备份。</p>}
+          {snapshots.map(item=><div className="automatic-backup" key={item.id}>
+            <div><b>{item.reason==='upgrade'?'升级前备份':'恢复前备份'}</b><small>{new Date(item.created).toLocaleString('zh-CN',{hour12:false})} · {formatSize(item.size)}</small>
+              <small>{item.fromVersion||'原版本未记录'} → {item.toVersion}</small></div>
+            <button className="secondary" disabled={busy} onClick={()=>void restoreSnapshot(item.id)}>恢复此备份</button>
+          </div>)}
         </section>
         <section className="paper-card"><h2>阅读记录</h2><div className="setting-stats"><p><HardDrive size={17}/>离线正文 <b>{formatSize(bytes)}</b></p><p><BookOpen size={17}/>累计阅读 <b>{Math.floor(seconds/60)} 分 {seconds%60} 秒</b></p><p><LibraryBig size={17}/>书架藏书 <b>{books.length} 本</b></p></div></section>
         <section className="paper-card"><h2>连载更新</h2>
