@@ -45,7 +45,7 @@ async function launch(origin) {
 }
 
 async function leaveReader() {
-  await button('书架',page.locator('.reader-top')).click();
+  await button('查看书籍详情',page.locator('.reader-top')).click();
   await visible(page.getByRole('heading',{name:'章节目录',exact:true}));
 }
 
@@ -772,6 +772,17 @@ async function run() {
     return bounds.top>=list.top&&bounds.bottom<=list.bottom;
   }),'locate clears filtering and reveals current chapter');
   await page.screenshot({path:join(outputs,'161-long-toc.png')});
+  const toolbar=page.locator('.reader-top');
+  const sizes=await toolbar.evaluate(el=>{
+    const css=selector=>getComputedStyle(el.querySelector(selector));
+    return [css('.reader-entry .reader-action').fontSize,css('.reader-title span').fontSize,css('.reader-title b').fontSize,css('.reader-title b').fontWeight];
+  });
+  assert.deepEqual(sizes,['15px','15px','17px','750']);
+  await button('返回书架',toolbar).click();
+  await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
+  await button('打开作品 目录定位验收').click();
+  await button('继续阅读',page.locator('.book-page')).click();
+  await visible(page.locator('.reader-article h1').getByText('第2145章 长目录'));
   await leaveReader();
   await button('书架',page.getByRole('navigation',{name:'主导航'})).click();
   log('长目录自动定位、拖动及键盘调整宽度、正文位置保持、一键定位清除筛选');

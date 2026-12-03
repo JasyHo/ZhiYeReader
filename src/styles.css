@@ -314,15 +314,16 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader.theme-night .primary:hover:not(:disabled) { background: #d0dbff; }
 .reader.theme-night input::placeholder { color: #c2cadd; }
 .reader-top,.reader-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: clamp(10px,3vw,34px); background: var(--read-bg); }
-.reader-top { border-bottom: 1px solid var(--read-border); }
+.reader-top { --reader-nav-size:15px; border-bottom: 1px solid var(--read-border); }
 .reader-bottom { border-top: 1px solid var(--read-border); }
 .reader-top nav { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
 .reader-top .icon[aria-pressed=true],.reader .icon:hover,.reader-action:hover:not(:disabled) { background: var(--read-control); }
 .reader-action { background: transparent; padding-inline: 7px; }
+.reader-entry .reader-action { font-size:var(--reader-nav-size); }
 .reader-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .reader-title b,.reader-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.reader-title b { font-size: 13px; }
-.reader-title span { font-size: 12px; color: var(--read-muted); }
+.reader-title b { font-size:calc(var(--reader-nav-size) + 2px); font-weight:750; flex-shrink:0; max-width:48%; }
+.reader-title span { font-size:var(--reader-nav-size); color: var(--read-muted); }
 .reading-body { position: relative; min-width: 0; min-height: 0; }
 .reader-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; }
 .reader.theme-custom .reader-scroll { background-image: linear-gradient(#f2ead7b8,#f2ead7b8),var(--reading-background); background-size: cover; background-position: center; }
@@ -419,7 +420,6 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
   .feature-cover .cover { width: 95px; }
   .feature-cover .cover-name { font-size: 17px; }
   .discover-box { flex-wrap: wrap; }
-  .reader-title span { display: none; }
   .reader-top nav { gap: 0; }
   .reader-top .icon { padding: 5px; min-width: 27px; }
 }

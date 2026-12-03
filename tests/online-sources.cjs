@@ -214,13 +214,11 @@ async function run() {
   await buttons('打开作品 海边的纸船').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText('第二页的完整内容。',{exact:true}));
-  await page.getByRole('button',{name:'书架',exact:true}).click();
-  await buttons('返回').click();
+  await buttons('返回书架',page.locator('.reader-top')).click();
   await buttons('打开作品 纸上航线').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText(/fresh\/chapter-1 的离线验收正文/u));
-  await buttons('书架',page.locator('.reader-top')).click();
-  await buttons('返回').click();
+  await buttons('返回书架',page.locator('.reader-top')).click();
   await buttons('打开作品 雾港的回信').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText('这段正文经 Legado 脚本读取。',{exact:true}));

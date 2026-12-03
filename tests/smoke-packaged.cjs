@@ -37,7 +37,7 @@ const { _electron } = require('playwright');
     assert.match(check.importError,/EPUB 文件损坏或格式无效/u);
     console.log('PASS Windows x64 发布程序启动、阅读与滚动、书单管理、损坏 EPUB 提示');
     if(process.env.ZHIYE_VERIFY_LIVE==='1') {
-      await page.getByRole('button',{name:'书架',exact:true}).click();
+      await page.locator('.reader-top').getByRole('button',{name:/^(返回)?书架$/u}).click();
       await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'在线搜书',exact:true}).click();
       await page.getByRole('searchbox',{name:'书名或作者'}).fill('文豪1879');
       await page.getByRole('button',{name:'搜索图书',exact:true}).click();
@@ -53,7 +53,7 @@ const { _electron } = require('playwright');
       await page.getByRole('button',{name:'开始阅读',exact:true}).click();
       await page.locator('.reader-article h1').waitFor();
       assert.ok(await page.locator('[data-paragraph]').count()>1);
-      await page.getByRole('button',{name:'书架',exact:true}).click();
+      await page.locator('.reader-top').getByRole('button',{name:/^(返回)?书架$/u}).click();
       await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'书源管理',exact:true}).click();
       await page.getByRole('button',{name:'测试 速读谷',exact:true}).click();
       const test=page.getByRole('dialog',{name:'测试 速读谷'});

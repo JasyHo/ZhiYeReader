@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, Info, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import {ContextMenu,type MenuAction} from './ContextMenu';
@@ -8,7 +8,7 @@ import {findOccurrences} from '../shared/find-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
 import { api, defaultStyle, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder } from './types';
 
-type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; report:(message:string)=>void};
+type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; showDetail:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
 const tocRowHeight=36;
 const tocOverscan=8;
@@ -19,7 +19,7 @@ const fontFamilies = {
   system:'system-ui,"Microsoft YaHei",sans-serif'
 };
 
-export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOrder,changeTocOrder}:Props) {
+export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,report,tocOrder,changeTocOrder}:Props) {
   const [detail,setDetail]=useState<Detail>();
   const [chapter,setChapter]=useState<ReadChapter>();
   const [active,setActive]=useState('');
@@ -354,7 +354,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
     el.scrollBy({top:direction*Math.max(120,el.clientHeight-64),behavior:'instant'});
   },[busy,go]);
 
-  const close=useCallback(()=>{persist();saveReadingTime();exit();},[persist,saveReadingTime,exit]);
+  function leave(destination:()=>void) {
+    persist();
+    saveReadingTime();
+    destination();
+  }
   const switchTab=useCallback((id:string)=>{
     if(id===bookId) return;
     persist();saveReadingTime();selectTab(id);
@@ -473,8 +477,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report,tocOr
   } as CSSProperties;
   return <section className={'reader theme-'+style.theme} data-testid="reader" style={css}>
     <header className="reader-top">
-      <button className="reader-action" onClick={close}><ArrowLeft size={18}/>书架</button>
-      <div className="reader-title"><b>{detail?.book.title ?? '阅读器'}</b><span>{displayChinese(chapter?.title ?? '',style.script)}</span></div>
+      <nav className="reader-entry" aria-label="阅读导航">
+        <button className="reader-action" aria-label="返回书架" title="返回书架" onClick={()=>leave(exit)}><ArrowLeft size={18}/>书架</button>
+        <button className="icon" aria-label="查看书籍详情" title="查看书籍详情" onClick={()=>leave(showDetail)}><Info size={18}/></button>
+      </nav>
+      <div className="reader-title">
+        <b title={detail?.book.title}>{detail?.book.title ?? '阅读器'}</b>
+        <span title={displayChinese(chapter?.title??'',style.script)}>{displayChinese(chapter?.title??'',style.script)}</span>
+      </div>
       <nav aria-label="阅读工具">
         <button className="icon" aria-label="目录" title="目录" aria-pressed={panel==='toc'} onClick={()=>togglePanel('toc')}><List size={19}/></button>
         <button className="icon" aria-label="书内搜索" title="书内搜索" aria-pressed={panel==='find'} onClick={()=>togglePanel('find')}><Search size={18}/></button>

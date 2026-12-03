@@ -280,7 +280,9 @@ export function App() {
 
   if (reading) return <>
     <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
-      tabs={opened} selectTab={openReading} closeTab={closeTab} exit={()=>{setReading(null);reload();}}/>
+      tabs={opened} selectTab={openReading} closeTab={closeTab}
+      exit={()=>{setReading(null);navigate('shelf');}}
+      showDetail={()=>{setDetail(reading.bookId);setReading(null);reload();}}/>
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
   </>;
 
