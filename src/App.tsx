@@ -8,7 +8,7 @@ import { SourceManager } from './SourceManager';
 import { ReadingTabs } from './ReadingTabs';
 import { CollectionManager } from './Collections';
 import { Cover, Empty, formatDate, formatSize, StyleControls } from './components';
-import { api, defaultStyle,errorText,sourceLabel,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
+import { api, defaultStyle,errorText,sourceLabel,type AutomaticBackup,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
 
 type Page='shelf'|'discover'|'online'|'sources'|'downloads'|'settings';
 type Filter='all'|Book['state'];
@@ -113,20 +113,30 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
   const [style,setStyle]=useState(defaultStyle);
   const [folder,setFolder]=useState('');
   const [automatic,setAutomatic]=useState(false);
+  const [snapshots,setSnapshots]=useState<AutomaticBackup[]>([]);
   const [busy,setBusy]=useState(false);
   useEffect(()=>{
     void api.style(null).then(value=>setStyle(value.style)).catch(error=>report(errorText(error)));
     void api.dataLocation().then(setFolder).catch(error=>report(errorText(error)));
     void api.autoCheck().then(setAutomatic).catch(error=>report(errorText(error)));
+    void api.automaticBackups().then(setSnapshots).catch(error=>report(errorText(error)));
   },[report]);
   function update(next:Style) {
     setStyle(next);void api.saveStyle(null,next).catch(error=>report(errorText(error)));
+  }
+  async function refreshAfterRestore() {
+    const [savedStyle,autoCheck,backups]=await Promise.all([api.style(null),api.autoCheck(),api.automaticBackups()]);
+    setStyle(savedStyle.style);
+    setAutomatic(autoCheck);
+    setSnapshots(backups);
+    restored();
+    report('书库已恢复，恢复前的书库也已自动备份');
   }
   async function backup(restore:boolean) {
     setBusy(true);
     try {
       if(restore) {
-        if(await api.restore()){setStyle((await api.style(null)).style);restored();report('书库已恢复');}
+        if(await api.restore())await refreshAfterRestore();
       } else if(await api.backup()) report('书库备份已保存');
     } catch(error) {report(errorText(error));}
     finally {setBusy(false);}
@@ -140,6 +150,13 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
     } catch(error) {report(errorText(error));}
   }
   const seconds=books.reduce((sum,book)=>sum+book.seconds,0);
+  async function restoreSnapshot(id:string) {
+    setBusy(true);
+    try {
+      if(await api.restoreAutomaticBackup(id))await refreshAfterRestore();
+    } catch(error) {report(errorText(error));}
+    finally {setBusy(false);}
+  }
   const bytes=books.reduce((sum,book)=>sum+book.bytes,0);
   return <section className="content">
     <div className="page-heading"><h1>设置</h1><p>调整默认排版，管理本机书库。</p></div>
@@ -150,6 +167,16 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
           <div className="actions"><button className="secondary" onClick={()=>void api.openDataLocation().then(message=>{if(message)report(message);}).catch(error=>report(errorText(error)))}><Folder size={17}/>打开数据目录</button>
           <button className="secondary" disabled={busy} onClick={()=>void backup(false)}>备份书库</button>
           <button className="secondary" disabled={busy} onClick={()=>void backup(true)}>恢复书库</button></div>
+        </section>
+        <section className="paper-card automatic-backups"><h2>升级自动备份</h2>
+          <p className="muted">新版首次打开已有书库前自动备份，保留最近 5 份。恢复前也会保存当前书库。</p>
+          <button className="secondary" onClick={()=>void api.openAutomaticBackups().then(message=>{if(message)report(message);}).catch(error=>report(errorText(error)))}>打开自动备份目录</button>
+          {!snapshots.length&&<p className="muted">暂无自动备份。首次建立的新书库无需升级备份，也可随时手动备份。</p>}
+          {snapshots.map(item=><div className="automatic-backup" key={item.id}>
+            <div><b>{item.reason==='upgrade'?'升级前备份':'恢复前备份'}</b><small>{new Date(item.created).toLocaleString('zh-CN',{hour12:false})} · {formatSize(item.size)}</small>
+              <small>{item.fromVersion||'原版本未记录'} → {item.toVersion}</small></div>
+            <button className="secondary" disabled={busy} onClick={()=>void restoreSnapshot(item.id)}>恢复此备份</button>
+          </div>)}
         </section>
         <section className="paper-card"><h2>阅读记录</h2><div className="setting-stats"><p><HardDrive size={17}/>离线正文 <b>{formatSize(bytes)}</b></p><p><BookOpen size={17}/>累计阅读 <b>{Math.floor(seconds/60)} 分 {seconds%60} 秒</b></p><p><LibraryBig size={17}/>书架藏书 <b>{books.length} 本</b></p></div></section>
         <section className="paper-card"><h2>连载更新</h2>
@@ -169,10 +196,16 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
 }
 
 export function App() {
-  const [books,setBooks]=useState<Book[]>([]);
+  const [knownBooks,setKnownBooks]=useState<Book[]>([]);
+  const books=knownBooks.filter(book=>book.shelved);
   const [ready,setReady]=useState(false);
   const [page,setPage]=useState<Page>('shelf');
   const [detail,setDetail]=useState<string|null>(null);
+  const [tocOrder,setTocOrder]=useState<'asc'|'desc'>(()=>localStorage.getItem('toc-order')==='desc'?'desc':'asc');
+  function changeTocOrder(order:'asc'|'desc') {
+    setTocOrder(order);
+    localStorage.setItem('toc-order',order);
+  }
   const [reading,setReading]=useState<{bookId:string;chapterId?:string}|null>(null);
   const [tabIds,setTabIds]=useState<string[]>([]);
   const [collections,setCollections]=useState<Collection[]>([]);
@@ -190,7 +223,7 @@ export function App() {
   const [message,setMessage]=useState('');
   const [counter,setCounter]=useState(0);
   const report=useState(()=> (text:string)=>{setMessage(text);setCounter(value=>value+1);})[0];
-  const reload=useState(()=>()=>void api.books().then(rows=>{setBooks(rows);setReady(true);}).catch(error=>{setReady(true);report(errorText(error));}))[0];
+  const reload=useState(()=>()=>void api.books(true).then(rows=>{setKnownBooks(rows);setReady(true);}).catch(error=>{setReady(true);report(errorText(error));}))[0];
 
   const reloadCollections=useState(()=>()=>void api.collections().then(setCollections).catch(error=>report(errorText(error))))[0];
   useEffect(reload,[reload]);
@@ -235,6 +268,9 @@ export function App() {
   const done=(id:string,existing:boolean)=>{
     setImportUrl(null);setSourcePreview(null);setPage('shelf');setDetail(id);reload();report(existing?'已合并到书架中的图书':'已加入书架');
   };
+  const openedPreview=(id:string)=>{
+    setImportUrl(null);setSourcePreview(null);setDetail(id);reload();
+  };
   const active=books.filter(book=>book.last_read).sort((a,b)=>(b.last_read??0)-(a.last_read??0))[0]??books[0];
   const term=query.trim().toLocaleLowerCase();
   const matches=books.filter(book=>!term||[book.title,book.author,book.categories].some(word=>word.toLocaleLowerCase().includes(term)));
@@ -244,11 +280,13 @@ export function App() {
   const tags=Array.from(new Set(books.map(book=>book.categories).filter(Boolean)));
   const found=matches.filter(book=>(!tag||book.categories===tag)&&(!origin||book.source===origin));
 
-  const opened=tabIds.map(id=>({id,title:books.find(book=>book.id===id)?.title??'正在打开的图书'}));
+  const opened=tabIds.map(id=>({id,title:knownBooks.find(book=>book.id===id)?.title??'正在打开的图书'}));
 
   if (reading) return <>
-    <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report}
-      tabs={opened} selectTab={openReading} closeTab={closeTab} exit={()=>{setReading(null);reload();}}/>
+    <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
+      tabs={opened} selectTab={openReading} closeTab={closeTab}
+      exit={()=>{setReading(null);navigate('shelf');}}
+      showDetail={()=>{setDetail(reading.bookId);setReading(null);reload();}}/>
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
   </>;
 
@@ -272,8 +310,9 @@ export function App() {
       <ReadingTabs tabs={opened} select={openReading} close={closeTab}/>
       </div>
       <div className="screen" key={detail??page}>
-      {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report}
-        read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections}/>:
+      {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
+        deleted={()=>{setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();}}
+        read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections} shelfChanged={reload}/>:
       page==='shelf'?<section className="content shelf-page">
         <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>{!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}</div>
         {!term&&!selectedCollection&&<div className="continue-feature">
@@ -314,7 +353,7 @@ export function App() {
       </div>
     </main>
     {manageCollections&&<CollectionManager items={collections} changed={setCollections} close={()=>setManageCollections(false)}/>}
-    {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done}
+    {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done} opened={openedPreview}
       batchDone={()=>{setPage('shelf');setDetail(null);setCollectionId('');setFilter('all');setQuery('');reload();}}/>}
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
   </div>;

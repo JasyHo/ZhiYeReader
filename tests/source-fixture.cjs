@@ -11,7 +11,17 @@ function sourceFixture() {
     response.setHeader('Content-Type','text/html; charset=utf-8');
     const json=data=>{response.setHeader('Content-Type','application/json; charset=utf-8');response.end(JSON.stringify(data));};
     const paragraphs='<p>段落甲，支持离线阅读。</p><script>throw new Error("脚本不应运行")</script><p>段落乙，原文内容。</p>';
-    if (url.pathname === '/share') {
+    if (url.pathname === '/share-js') {
+      json([scriptDefinition('http://'+request.headers.host)]);
+    } else if (url.pathname === '/js/search') {
+      json({data:{books:url.searchParams.get('q')==='雾港'?[{id:42,title:'  雾港的回信  '}]:[]}});
+    } else if (url.pathname === '/js/book/42') {
+      json({title:'雾港的回信'});
+    } else if (url.pathname === '/js/toc'&&url.searchParams.get('id')==='42') {
+      json({items:[{id:1,title:'第一章 码头••'},{id:2,title:'第二章 来信••'}]});
+    } else if (/^\/js\/read\/42_[12]$/u.test(url.pathname)) {
+      json({content:['这段正文经 Legado 脚本读取。','下一段也保存在离线缓存。']});
+    } else if (url.pathname === '/share') {
       const {css,json: api}=sourceDefinitions('http://' + request.headers.host);
       response.setHeader('Content-Type','application/octet-stream');
       response.end('\ufeff' + JSON.stringify({bookSources:[css,api,css]}));
@@ -46,7 +56,7 @@ function sourceFixture() {
       const items=Array.from({length:state.count-1},(_,index)=>'<li><a href="/css/'+(index+2)+'">第'+(index+2)+'章 纸船</a></li>');
       response.end('<ol class="toc">'+items.join('')+'</ol>');
     } else if(url.pathname==='/css/1') {
-      response.end('<article>'+paragraphs+'</article><a class="page" href="/css/1-extra">下一页</a>');
+      response.end('<meta property="article:modified_time" content="2026-10-10T09:00:00+08:00"><article>'+paragraphs+'</article><a class="page" href="/css/1-extra">下一页</a>');
     } else if(url.pathname==='/css/1-extra') {
       response.end('<article><p>第二页的完整内容。</p></article><a class="page" href="/css/2">下一章</a>');
     } else if(/^\/css\/\d+$/u.test(url.pathname)) {
@@ -57,7 +67,7 @@ function sourceFixture() {
     } else if(/^\/json\/book\//u.test(url.pathname)) {
       json({book:{title:'海边的索引',writer:'JSON 作者',toc:'/json/toc'}});
     } else if(url.pathname==='/json/toc') {
-      json({items:[{title:'第一章 索引',link:'/json/body'}]});
+      json({items:[{title:'第一章 索引',link:'/json/body',words:'2,133字',updated:'2026-10-10 09:00'}]});
     } else if(url.pathname==='/json/body') {
       json({chapter:{content:'<p>使用 JSON 取得的正文。</p><p>第二段文本。</p>'}});
     } else {
@@ -83,9 +93,21 @@ function sourceDefinitions(origin) {
     searchUrl:'search,{"method":"POST","body":{"query":"{{key}}","page":"{{page}}"}}',
     ruleSearch:{bookList:'@json:$.data.books[*]',name:'@json:$.title',author:'writer',bookUrl:'target'},
     ruleBookInfo:{name:'$.book.title',author:'$.book.writer',tocUrl:'$.book.toc'},
-    ruleToc:{chapterList:'$.items[*]',chapterName:'title',chapterUrl:'link'},ruleContent:{content:'$.chapter.content'}
+    ruleToc:{chapterList:'$.items[*]',chapterName:'title',chapterUrl:'link',wordCount:'words',updateTime:'updated'},ruleContent:{content:'$.chapter.content'}
   };
   return {css,json};
 }
 
-module.exports={sourceFixture,sourceDefinitions};
+function scriptDefinition(origin) {
+  return {bookSourceName:'雾港脚本书源',bookSourceUrl:origin+'/js/',enabled:true,bookSourceType:0,
+    jsLib:'function clean(value){return String(value).trim().replace("••","")}',
+    searchUrl:'@js: "/js/search?q="+java.encodeURI(key)+"&p="+(page-1)',
+    ruleSearch:{bookList:'<js>JSON.parse(result).data.books</js>',name:'title@js:clean(result)',
+      bookUrl:'@js:"/js/book/"+java.getString("id",result)'},
+    ruleBookInfo:{name:'title',tocUrl:'/js/toc?id={{java.put("bid", baseUrl.split("/").pop())}}'},
+    ruleToc:{chapterList:'$.items[*]',chapterName:'$.title@js:java.toNumChapter(clean(result))',
+      chapterUrl:'@js:"/js/read/{{java.get(\'bid\')}}_{{$.id}}"'},
+    ruleContent:{content:'<js>return JSON.parse(result).content.map(line=>"<p>"+line+"</p>").join("")</js>'}};
+}
+
+module.exports={sourceFixture,sourceDefinitions,scriptDefinition};

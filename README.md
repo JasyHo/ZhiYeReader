@@ -4,20 +4,13 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 
 ## 下载版本
 
-| 版本 | 适合谁 |
-| --- | --- |
-| [1.4.1 稳定版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1) | 日常阅读，使用已正式发布的版本。 |
-| [1.5.0-search-trial-86abfd1 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1) | 体验多书源逐步返回结果、停止搜索和单独重试失败书源。程序内版本号为 1.5.0。 |
+**[下载 1.6.1 正式版（Windows x64 ZIP）](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.6.1/ZhiYeReader-1.6.1-win32-x64.zip)** · [更新说明](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.1) · [SHA-256 校验文件](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.6.1/ZhiYeReader-1.6.1-win32-x64.zip.sha256)
 
-### 搜书试用版有什么变化
+升级前请在设置中导出书库备份并退出旧版。将 ZIP 解压到新目录，再打开其中的 `ZhiYeReader.exe`。1.6.1 首次打开已有书库前也会创建自动备份。
 
-- 搜书时，每个书源完成后立即显示结果，可以先点开快源的目录和样章。停止搜索会保留已有结果，换词后只显示新查询的结果。
-- 阅读目录可调宽度、定位当前章并显示章节字数和下载状态。网络小说默认预加载后续两章，可以调整为一至三章或关闭。
-- 阅读背景可以使用本地图片。退出时会先保存阅读位置与设置，方便下次续读。
+1.6.1 支持边搜边显示结果、按相关性排序和合并同书书源。可以先试读，再决定是否加入书架。阅读页可直接返回书架或查看详情，长目录支持快速定位，换源前可对照章节和续读位置。
 
-试用前请在设置中导出书库备份。下载试用版附件 `ZhiYeReader-1.5.0-search-trial-86abfd1-win32-x64.zip`，核对同名 SHA-256 校验文件后解压到新目录。具体功能、已知兼容范围和实测结果见[试用版更新记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/CHANGELOG.md)和[验收记录](https://github.com/JasyHo/ZhiYeReader/blob/362849b/TESTING.md)。
-
-1.0.0、1.1.0 和 1.2.0 提供原 Windows 程序归档。需要运行旧版时，请下载 Release 附件里带版本号的程序 ZIP。
+历史版本仍可从 [1.4.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1)、[1.5.0 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1) 和[旧版程序归档](docs/releases/index.json)下载。
 
 [推送、更新和回滚规范](docs/RELEASE_WORKFLOW.md) · [版本清单](docs/releases/index.json) · [更新记录](CHANGELOG.md) · [GitHub 配置与验收](docs/GITHUB_SETUP.md)
 
@@ -36,7 +29,7 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 项目的 [书源试用目录](book-sources/README.md) 收录了社区快照和可以直接导入的连载验收规则。
 
 1. 打开左侧「在线搜书」，输入书名或作者。可同时查询启用的书源，也可只查一个来源。
-2. 点结果中的作品，预览目录和样章，再选章加入书架。阅读器沿用该书源下载章节和检查更新，已下载内容可以离线打开。
+2. 点结果中的作品预览目录和样章。「开始阅读」打开详情，试读时无需加入书架。「加入书架」可同时下载选中的章节。详情里的「移出书架」会保留进度、书签和离线内容。
 3. 在「书源管理」可以添加或编辑规则、导入 JSON 文件、粘贴 JSON 或点击「链接导入」。链接支持 JSON 直链、GitHub 文件页和「阅读」一键导入链接，单次最多 32 MB。可以按名称、网址或分组筛选。匹配超过 50 条时，新书源默认停用。
 4. 「测试」可用已知书名或作者验证搜索、目录和首章。使用目录链接的书源会用样例链接检查目录和正文。停用书源后，已下载章节仍可阅读。
 
@@ -77,7 +70,7 @@ node tests/smoke-packaged.cjs
 node tests/upgrade.cjs
 ```
 
-1.4.1 会沿用旧版本的本机书库，旧版备份仍可恢复。桌面测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
+1.6.1 沿用本机书库并支持旧版备份。桌面测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
 
 ```powershell
 node --use-env-proxy tests/live-source.cjs

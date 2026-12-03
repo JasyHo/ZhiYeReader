@@ -2,11 +2,12 @@ const { JSDOM }=require('jsdom');
 const { JSONPath }=require('jsonpath-plus');
 const { RE2 }=require('re2-wasm');
 const { htmlParagraphs }=require('./content.cjs');
+const { javascript,bindingExpression }=require('./legado-script.cjs');
 
 const isNode=value=>typeof value?.nodeType==='number';
+const rawPage=new WeakMap();
 const simple=/^(?:class|id|tag|text)\.|^children(?:[.!]|$)/u;
 const attr=/^(?:text|textNodes|ownText|html|all|[a-zA-Z][a-zA-Z0-9_:-]*)$/u;
-const javascript=/<\/?js>|@js\s*:|(?:^|@)javascript:/iu;
 
 function replacementRegex(pattern) {
   return new RE2(pattern.replace(/\\([!<>=:"'\/！？，。；：、“”‘’（）《》【】])/gu,'$1'),'gu');
@@ -20,10 +21,15 @@ function asText(value) {
 
 function pageContext(body,mime='') {
   if (/json/i.test(mime)||/^\s*[\[{]/u.test(body)) {
-    try {return {root:JSON.parse(body),close(){}};}
+    try {
+      const root=JSON.parse(body);
+      if(root&&typeof root==='object')rawPage.set(root,body);
+      return {root,close(){}};
+    }
     catch {if(/json/i.test(mime)) throw new Error('书源返回了无效的 JSON。');}
   }
   const {window}=new JSDOM(body);
+  rawPage.set(window.document,body);
   return {root:window.document,close:()=>window.close()};
 }
 
@@ -126,13 +132,65 @@ function outputText(value,mode) {
   return asText(value);
 }
 
-function ruleValues(root,value,mode) {
+function scriptInput(value,raw=false) {
+  if(raw&&rawPage.has(value))return rawPage.get(value);
+  if(!isNode(value))return value;
+  return value.outerHTML??value.documentElement?.outerHTML??asText(value);
+}
+
+function templateValues(value,root,script,mode='text',escape) {
+  return value.replace(/\{\{([\s\S]*?)\}\}/gu,(_,expression)=>{
+    const code=expression.trim();
+    const result=bindingExpression.test(code)&&script?
+      script.run(code,scriptInput(root,true)):field(root,code,mode,script);
+    const text=typeof result==='object'&&result!==null?JSON.stringify(result):String(result??'');
+    return escape?escape(text):text;
+  });
+}
+
+function scriptValues(root,rule,mode,script) {
+  if(!script)throw new Error('这条规则需要 JavaScript 解析上下文。');
+  const match=/<js>([\s\S]*?)<\/js>|(?:@js\s*:|^javascript:)([\s\S]*)/iu.exec(rule);
+  if(!match)throw new Error('无法识别书源 JavaScript 规则。');
+  const prefix=rule.slice(0,match.index).trim();
+  let code=match[1]??match[2];
+  let suffix=rule.slice(match.index+match[0].length).trim();
+  if(match[2]&&!suffix) {
+    const replacement=code.match(/\r?\n\s*(##[^\r\n]*)$/u);
+    if(replacement) {suffix=replacement[1];code=code.slice(0,replacement.index);}
+  }
+  const input=prefix?(mode==='rows'?rows(root,prefix,script).map(scriptInput):field(root,prefix,mode,script)):scriptInput(root,true);
+  const escaped=value=>JSON.stringify(value).slice(1,-1).replace(/['$\x60]/gu,character=>'\\x'+character.charCodeAt(0).toString(16));
+  if(code.includes('{{'))code=templateValues(code,root,script,mode,escaped);
+  const result=script.run(code,input);
+  if(suffix&&!suffix.startsWith('##')) {
+    if(typeof result==='string'&&/^\s*[<{\[]/u.test(result)) {
+      const page=pageContext(result);
+      try {return ruleValues(page.root,suffix,mode,script);}
+      finally {page.close();}
+    }
+    return ruleValues(result,suffix,mode,script);
+  }
+  const values=result===null||result===undefined?[]:Array.isArray(result)?result:[result];
+  if(mode==='rows')return values;
+  const [,pattern,replacement='']=suffix.split('##');
+  const regex=pattern?replacementRegex(pattern):null;
+  return values.map(value=>{
+    const text=outputText(value,mode);
+    return regex?text.replace(regex,replacement):text;
+  }).filter(text=>text.trim());
+}
+
+function ruleValues(root,value,mode,script) {
   const rule=String(value??'').trim();
   if(!rule)return [];
-  if(rule.length>4096)throw new Error('单条解析规则过长。');
-  if(javascript.test(rule))throw new Error('规则包含 JavaScript。');
-  if(mode!=='rows'&&/\{\{.*?\}\}/u.test(rule)) {
-    return [rule.replace(/\{\{(.*?)\}\}/gu,(_,sub)=>field(root,sub,mode))];
+  if(rule.length>16384)throw new Error('单条解析规则过长。');
+  if(javascript.test(rule))return scriptValues(root,rule,mode,script);
+  if(/\{\{[\s\S]*?\}\}/u.test(rule)) {
+    const expanded=templateValues(rule,root,script,mode);
+    if(mode!=='rows')return [expanded];
+    if(expanded.includes('{{'))throw new Error('解析规则中仍有未计算的变量。');
+    return ruleValues(root,expanded,mode,script);
   }
   const [selection,pattern,replacement='']=rule.split('##');
   const fallback=selection.split(/\s*\|\|\s*/u);
@@ -148,17 +206,17 @@ function ruleValues(root,value,mode) {
   return [];
 }
 
-function rows(root,rule) {
-  const list=ruleValues(root,String(rule??'').replace(/^[+-](?=\S)/u,''),'rows');
+function rows(root,rule,script) {
+  const list=ruleValues(root,String(rule??'').replace(/^[+-](?=\S)/u,''),'rows',script);
   return list.length===1&&Array.isArray(list[0])?list[0]:list;
 }
 
-function field(root,rule,mode='text') {
-  return ruleValues(root,rule,mode).join('\n').trim();
+function field(root,rule,mode='text',script) {
+  return ruleValues(root,rule,mode,script).join('\n').trim();
 }
 
-function paragraphs(root,rule,replaceRule) {
-  let content=field(root,rule,'content');
+function paragraphs(root,rule,replaceRule,script) {
+  let content=field(root,rule,'content',script);
   if(replaceRule) {
     const [pattern,replacement='']=String(replaceRule).replace(/^##/u,'').split('##');
     if(pattern)content=content.replace(replacementRegex(pattern),replacement);
@@ -167,4 +225,4 @@ function paragraphs(root,rule,replaceRule) {
     content.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
 }
 
-module.exports={pageContext,rows,field,paragraphs,javascript};
+module.exports={pageContext,rows,field,paragraphs,javascript,templateValues};

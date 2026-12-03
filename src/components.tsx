@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, X } from 'lucide-react';
-import { sourceLabel, type Book, type Style } from './types';
+import { api, sourceLabel, type Book, type Style, type TocOrder } from './types';
 
 const coverStyles = ['river','slate','fern','umber','plum'];
 const themes = [
@@ -8,12 +8,28 @@ const themes = [
 ] as const;
 
 export function Cover({book, large = false}: {book: Book; large?: boolean}) {
+  const [image,setImage]=useState<{id:string;src:string}>();
+  useEffect(()=>{
+    if(!book.has_cover)return;
+    let active=true;
+    void api.bookCover(book.id).then(src=>{if(active)setImage({id:book.id,src});}).catch(()=>{});
+    return()=>{active=false;};
+  },[book.id,book.has_cover,book.updated]);
+  const src=book.has_cover&&image?.id===book.id?image.src:'';
   const index = Array.from(book.title).reduce((sum, letter) => sum + (letter.codePointAt(0) ?? 0),0);
   const palette = book.source === 'sample' ? 'river' : coverStyles[index % coverStyles.length];
   return <div className={'cover cover-' + palette + (large ? ' cover-large' : '')} aria-hidden="true">
     <div className="cover-orbit" /><span className="cover-name">{book.title}</span>
     <small>{book.author || sourceLabel[book.source]}</small>
+    {src&&<img className="cover-image" src={src} alt="" decoding="async" onError={()=>setImage(undefined)}/>}
   </div>;
+}
+
+export function TocOrderSelect({value,change}: {value:TocOrder;change:(value:TocOrder)=>void}) {
+  return <select aria-label="目录顺序" value={value} onChange={event=>change(event.target.value as TocOrder)}>
+    <option value="asc">正序（最早在前）</option>
+    <option value="desc">倒序（最新在前）</option>
+  </select>;
 }
 
 export function Empty({title, description, action}: {title:string;description:string;action?:ReactNode}) {
@@ -42,10 +58,48 @@ const fields: RangeField[] = [
   {key:'scrollSpeed',label:'自动滚动速度',min:12,max:120,step:1,suffix:' px/s'}
 ];
 export function StyleControls({value, change, reset}: {value:Style;change:(style:Style)=>void;reset:()=>void}) {
+  const picker=useRef<HTMLInputElement>(null);
+  const current=useRef(value);
+  current.current=value;
+  const upload=useRef(0);
+  const [loading,setLoading]=useState(false);
+  const [problem,setProblem]=useState('');
+  useEffect(()=>()=>{++upload.current;},[]);
+  async function background(file?:File) {
+    if(!file)return;
+    const ticket=++upload.current;
+    setProblem('');
+    if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)) {setProblem('请选择 PNG、JPG、WebP 或 GIF 图片。');return;}
+    if(file.size>5*1024*1024) {setProblem('背景图片不能超过 5 MB。');return;}
+    setLoading(true);
+    try {
+      const src=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result));
+        reader.onerror=()=>reject(new Error('图片读取失败，请重新选择。'));
+        reader.readAsDataURL(file);
+      });
+      const image=new Image();
+      image.src=src;
+      await image.decode();
+      if(ticket===upload.current)change({...current.current,theme:'custom',backgroundImage:src});
+    } catch {if(ticket===upload.current)setProblem('无法读取这张图片，请选择有效的图片文件。');}
+    finally {if(ticket===upload.current)setLoading(false);}
+  }
   return <div className="style-controls">
     <div className="field-group"><span className="field-title">阅读背景</span><div className="swatches">
       {themes.map(([theme,label])=><button key={theme} type="button" className={'swatch swatch-'+theme} aria-pressed={value.theme===theme} onClick={()=>change({...value,theme})}>{label}</button>)}
-    </div></div>
+      <button type="button" className="swatch swatch-custom" aria-pressed={value.theme==='custom'} onClick={()=>value.backgroundImage?change({...value,theme:'custom'}):picker.current?.click()}>自定义</button>
+    </div>
+      <input ref={picker} type="file" hidden aria-label="背景图片文件" accept="image/png,image/jpeg,image/webp,image/gif" onChange={event=>{void background(event.target.files?.[0]);event.target.value='';}}/>
+      <div className="background-actions">
+        <button type="button" className="secondary" disabled={loading} onClick={()=>picker.current?.click()}>{loading?'正在读取…':value.backgroundImage?'更换图片':'上传图片'}</button>
+        {value.backgroundImage&&<button type="button" className="plain" onClick={()=>change({...value,backgroundImage:'',theme:value.theme==='custom'?'paper':value.theme})}>移除图片</button>}
+      </div>
+      {value.backgroundImage&&<img className="background-preview" src={value.backgroundImage} alt="自定义阅读背景预览"/>}
+      <small className="background-hint">支持 PNG、JPG、WebP、GIF，最大 5 MB。</small>
+      {problem&&<small role="alert">{problem}</small>}
+    </div>
     <label className="field-group">字体<select value={value.font} onChange={event=>change({...value,font:event.target.value as Style['font']})}>
       <option value="song">宋体</option><option value="hei">黑体</option><option value="kai">楷体</option><option value="system">系统字体</option>
     </select></label>
@@ -60,6 +114,9 @@ export function StyleControls({value, change, reset}: {value:Style;change:(style
     <label className="field-group">阅读模式<select value={value.mode} onChange={event=>change({...value,mode:event.target.value as Style['mode']})}>
       <option value="scroll">连续滚动</option><option value="page">逐屏翻页</option>
     </select></label>
+    <label className="field-group">章节预加载<select value={value.preloadCount} onChange={event=>change({...value,preloadCount:Number(event.target.value)})}>
+      <option value={0}>关闭</option><option value={1}>后续 1 章</option><option value={2}>后续 2 章</option><option value={3}>后续 3 章</option>
+    </select><small className="background-hint">仅网络小说生效，正在下载的章节会继续完成。</small></label>
     <button className="secondary" type="button" onClick={reset}>恢复默认样式</button>
   </div>;
 }

@@ -1,13 +1,17 @@
-import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, Bookmark, ChevronLeft, ChevronRight, List, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
-import { Dialog, Empty, StyleControls } from './components';
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, Info, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
+import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
+import {ContextMenu,type MenuAction} from './ContextMenu';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
+import {findOccurrences} from '../shared/find-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
-import { api, defaultStyle, errorText, type Anchor, type Detail, type Mark, type Match, type ReadChapter, type Style } from './types';
+import { api, defaultStyle, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder } from './types';
 
-type Props = {bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; report:(message:string)=>void};
+type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; showDetail:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
+const tocRowHeight=36;
+const tocOverscan=8;
 const fontFamilies = {
   song:'"Source Han Serif SC","Noto Serif CJK SC",SimSun,"宋体",serif',
   hei:'"Microsoft YaHei","微软雅黑","Noto Sans CJK SC",sans-serif',
@@ -15,7 +19,7 @@ const fontFamilies = {
   system:'system-ui,"Microsoft YaHei",sans-serif'
 };
 
-export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Props) {
+export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,report,tocOrder,changeTocOrder}:Props) {
   const [detail,setDetail]=useState<Detail>();
   const [chapter,setChapter]=useState<ReadChapter>();
   const [active,setActive]=useState('');
@@ -23,11 +27,27 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
   const [own,setOwn]=useState(false);
   const [panel,setPanel]=useState<'style'|'toc'|'find'|'marks'|null>(null);
   const [query,setQuery]=useState('');
+  const [highlightTerm,setHighlightTerm]=useState('');
+  const [highlightIndex,setHighlightIndex]=useState(0);
+  const findLease=useRef(0);
+  const highlightTarget=useRef<{chapterId:string;paragraph:number;offset:number}|null>(null);
   const [tocQuery,setTocQuery]=useState('');
+  const [tocWidth,setTocWidth]=useState(()=>{
+    const width=Number(localStorage.getItem('reader-toc-width'));
+    return Number.isFinite(width)&&width>=240&&width<=520?width:300;
+  });
+  const tocList=useRef<HTMLDivElement>(null);
+  const locatePending=useRef(false);
+  const [tocScroll,setTocScroll]=useState(0);
+  const [tocHeight,setTocHeight]=useState(450);
+  const tocFocus=useRef<number|null>(null);
+  const tocDrag=useRef<{x:number;width:number}|null>(null);
   const [matches,setMatches]=useState<Match[]|null>(null);
   const [marks,setMarks]=useState<Mark[]>([]);
   const [markAnchor,setMarkAnchor]=useState<Anchor|null>(null);
   const [note,setNote]=useState('');
+  const [markQuote,setMarkQuote]=useState('');
+  const [context,setContext]=useState<{x:number;y:number;paragraph?:number;quote?:string;chapter?:Chapter}|null>(null);
   const [speaking,setSpeaking]=useState(false);
   const [autoScroll,setAutoScroll]=useState(false);
   const [problem,setProblem]=useState('');
@@ -39,12 +59,72 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
   const stableAnchor=useRef<Anchor>(top);
   const timer=useRef<number|undefined>(undefined);
   const readyRef=useRef(false);
+  const closingRef=useRef(false);
   const timeStart=useRef(Date.now());
   const lastChapter=useRef('');
   const [layoutChange,setLayoutChange]=useState(0);
+  const rows=detail?.chapters;
+  const tocRows=useMemo(()=>{
+    if(panel!=='toc'||!rows)return [];
+    const filtered=tocQuery?rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)):[...rows];
+    return tocOrder==='desc'?filtered.reverse():filtered;
+  },[panel,rows,tocQuery,style.script,tocOrder]);
+  const virtualToc=tocRows.length>100;
+  const tocStart=virtualToc?Math.max(0,Math.min(tocRows.length-1,Math.floor(tocScroll/tocRowHeight)-tocOverscan)):0;
+  const tocEnd=virtualToc?Math.min(tocRows.length,tocStart+Math.ceil(tocHeight/tocRowHeight)+2*tocOverscan+1):tocRows.length;
   const original=chapter?.paragraphs;
   const shown=useMemo(()=>original?.map(line=>displayChinese(line,style.script)),[original,style.script]);
+  const paragraphHits=useMemo(()=>{let id=0;return shown?.map(line=>findOccurrences(line,highlightTerm).map(hit=>({...hit,id:id++})))??[];},[shown,highlightTerm]);
+  const occurrences=useMemo(()=>paragraphHits.flatMap((hits,paragraph)=>hits.map(hit=>({...hit,paragraph}))),[paragraphHits]);
+  useLayoutEffect(()=>{
+    const target=highlightTarget.current;
+    if(target&&target.chapterId===chapter?.id) {
+      const offset=mapOffset(target.offset,original?.[target.paragraph],shown?.[target.paragraph]);
+      const index=occurrences.findIndex(hit=>hit.paragraph===target.paragraph&&hit.start===offset);
+      setHighlightIndex(Math.max(0,index));highlightTarget.current=null;
+    } else if(highlightIndex>=occurrences.length)setHighlightIndex(0);
+  },[chapter?.id,occurrences,highlightIndex,original,shown]);
   const text=useRef<{original?:string[]|null;shown?:string[]}>({});
+  useEffect(()=>localStorage.setItem('reader-toc-width',String(tocWidth)),[tocWidth]);
+  useLayoutEffect(()=>{
+    const list=tocList.current;
+    if(!list)return;
+    const measure=()=>setTocHeight(list.clientHeight);
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(list);
+    return ()=>observer.disconnect();
+  },[panel]);
+  useLayoutEffect(()=>{
+    if(!tocList.current)return;
+    tocList.current.scrollTop=0;
+    setTocScroll(0);
+    tocFocus.current=null;
+  },[panel,tocQuery,tocOrder]);
+  useLayoutEffect(()=>{
+    if(panel!=='toc'||!locatePending.current||!tocList.current)return;
+    const list=tocList.current;
+    if(virtualToc) {
+      const index=tocRows.findIndex(item=>item.id===active);
+      if(index<0)return;
+      list.scrollTop=index*tocRowHeight-(list.clientHeight-tocRowHeight)/2;
+    } else {
+      const selected=list.querySelector<HTMLElement>('[aria-current="true"]');
+      if(!selected)return;
+      const bounds=selected.getBoundingClientRect();
+      list.scrollTop+=bounds.top-list.getBoundingClientRect().top-(list.clientHeight-bounds.height)/2;
+    }
+    setTocScroll(list.scrollTop);
+    locatePending.current=false;
+  },[panel,active,tocRows,virtualToc,layoutChange]);
+  useLayoutEffect(()=>{
+    if(tocFocus.current===null)return;
+    const next=tocList.current?.querySelector<HTMLButtonElement>(`[data-toc-index="${tocFocus.current}"]`);
+    if(next) {
+      next.focus({preventScroll:true});
+      tocFocus.current=null;
+    }
+  });
 
   const capture=useCallback((container:HTMLElement)=>{
     const anchor=readAnchor(container);
@@ -60,16 +140,30 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
     if (!readyRef.current) return;
     const seconds=Math.floor((Date.now()-timeStart.current)/1000);
     timeStart.current=Date.now();
-    if (seconds>0 && document.visibilityState==='visible') void api.readTime(bookId,Math.min(seconds,60));
-  },[bookId]);
+    if (seconds>0 && document.visibilityState==='visible') void api.readTime(bookId,Math.min(seconds,60)).catch(error=>report(errorText(error)));
+  },[bookId,report]);
 
   const persist=useCallback(()=>{
     window.clearTimeout(timer.current);
-    if (!readyRef.current || !lastChapter.current || !scroller.current) return;
+    if (closingRef.current || !readyRef.current || !lastChapter.current || !scroller.current) return;
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;
-    void api.progress(bookId,lastChapter.current,anchor);
-  },[bookId,capture]);
+    void api.progress(bookId,lastChapter.current,anchor).catch(error=>report(errorText(error)));
+  },[bookId,capture,report]);
+
+  useEffect(()=>api.onBeforeClose(async()=>{
+    closingRef.current=true;
+    window.clearTimeout(timer.current);
+    setAutoScroll(false);
+    window.speechSynthesis?.cancel();
+    try {
+      if(readyRef.current&&lastChapter.current&&scroller.current) {
+        const anchor=nextAnchor.current??capture(scroller.current);
+        await api.progress(bookId,lastChapter.current,anchor);
+      }
+      saveReadingTime();
+    } finally {closingRef.current=false;}
+  }),[bookId,capture,saveReadingTime]);
 
   const open=useCallback(async(id:string,anchor:Anchor=top)=>{
     persist();
@@ -86,6 +180,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
       nextAnchor.current=anchor;
       lastChapter.current=id;
       setChapter(item);
+      setDetail(current=>current?{...current,chapters:current.chapters.map(row=>row.id===id?
+        {...row,state:item.state,word_count:item.word_count,updated_at:item.updated_at,error:''}:row)}:current);
       timeStart.current=Date.now();
       setBusy(false);
       if (!item.paragraphs) setProblem('本章还没有可阅读的正文。');
@@ -104,10 +200,33 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
       else {setBusy(false);setProblem('这本书还没有章节。');}
     }).catch(error=>{if(live){setBusy(false);setProblem(errorText(error));}});
     const time=window.setInterval(saveReadingTime,30000);
-    const beforeExit=()=>{if(!nextAnchor.current) persist();saveReadingTime();};
-    window.addEventListener('beforeunload',beforeExit);
-    return ()=>{live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);window.removeEventListener('beforeunload',beforeExit);window.speechSynthesis?.cancel();};
+    const hidden=()=>{if(document.hidden&&!nextAnchor.current)persist();};
+    document.addEventListener('visibilitychange',hidden);
+    return ()=>{live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);document.removeEventListener('visibilitychange',hidden);window.speechSynthesis?.cancel();};
   },[bookId,startId,open,persist,saveReadingTime]);
+
+  const webBook=detail?.book.source==='web';
+  const readable=Boolean(chapter?.paragraphs);
+  useEffect(()=>{
+    if(!webBook||!readable||!chapter?.id)return;
+    void api.preload(bookId,chapter.id,style.preloadCount).catch(error=>report(errorText(error)));
+    return()=>{void api.preload(bookId,chapter.id,0).catch(()=>{});};
+  },[bookId,chapter?.id,readable,style.preloadCount,webBook,report]);
+  useEffect(()=>{
+    if(panel!=='toc'||!webBook)return;
+    let live=true;
+    let timer:number|undefined;
+    const refresh=async()=>{
+      const ticket=lease.current;
+      try {
+        const data=await api.detail(bookId);
+        if(live&&ticket===lease.current)setDetail(data);
+      } catch { /* Keep the current catalog available if a background refresh fails. */ }
+      finally {if(live)timer=window.setTimeout(()=>void refresh(),1250);}
+    };
+    void refresh();
+    return()=>{live=false;window.clearTimeout(timer);};
+  },[bookId,panel,webBook]);
 
   useLayoutEffect(()=>{
     text.current={original,shown};
@@ -118,8 +237,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
     readyRef.current=true;
     stableAnchor.current=capture(scroller.current);
     setPercent(stableAnchor.current.percent);
-    void api.progress(bookId,chapter.id,stableAnchor.current);
-  },[chapter,layoutChange,bookId,original,shown,capture,applyAnchor]);
+    void api.progress(bookId,chapter.id,stableAnchor.current).catch(error=>report(errorText(error)));
+  },[chapter,layoutChange,bookId,original,shown,capture,applyAnchor,report]);
 
   useEffect(()=>{
     if (!scroller.current || !chapter?.paragraphs) return;
@@ -170,7 +289,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
   },[autoScroll,chapter,persist]);
 
   const scroll=()=>{
-    if (!readyRef.current || !scroller.current || nextAnchor.current) return;
+    if (closingRef.current || !readyRef.current || !scroller.current || nextAnchor.current) return;
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;setPercent(anchor.percent);
     window.clearTimeout(timer.current);
@@ -182,6 +301,18 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
     setStyle(next);setLayoutChange(value=>value+1);
     void api.saveStyle(scope?bookId:null,next).catch(error=>report(errorText(error)));
   };
+
+  function resizeToc(width:number) {
+    const next=Math.round(Math.max(240,Math.min(520,width)));
+    if(next===tocWidth)return;
+    if(scroller.current&&readyRef.current)nextAnchor.current=capture(scroller.current);
+    setTocWidth(next);setLayoutChange(value=>value+1);
+  }
+
+  function locateChapter() {
+    locatePending.current=true;
+    setTocQuery('');setLayoutChange(value=>value+1);
+  }
 
   const switchScope=async()=>{
     try {
@@ -223,7 +354,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
     el.scrollBy({top:direction*Math.max(120,el.clientHeight-64),behavior:'instant'});
   },[busy,go]);
 
-  const close=useCallback(()=>{persist();saveReadingTime();exit();},[persist,saveReadingTime,exit]);
+  function leave(destination:()=>void) {
+    persist();
+    saveReadingTime();
+    destination();
+  }
   const switchTab=useCallback((id:string)=>{
     if(id===bookId) return;
     persist();saveReadingTime();selectTab(id);
@@ -235,6 +370,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
 
   useEffect(()=>{
     const handler=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented)return;
       if(event.ctrlKey && !event.altKey && !event.metaKey && event.key==='Tab' && tabs.length>1 && !markAnchor) {
         const index=tabs.findIndex(tab=>tab.id===bookId);
         const next=tabs[(index+(event.shiftKey?-1:1)+tabs.length)%tabs.length];
@@ -261,20 +397,42 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
 
   const togglePanel=(name:typeof panel)=>{
     if(autoScroll) {setAutoScroll(false);persist();}
+    if(name==='toc'&&panel!=='toc')locatePending.current=true;
     setPanel(panel===name?null:name);
     if (name==='marks') void api.marks(bookId).then(setMarks).catch(error=>report(errorText(error)));
   };
 
   const search=async()=>{
-    try {setMatches(await api.search(bookId,query));}
+    const ticket=++findLease.current;
+    setHighlightTerm(query.trim());setHighlightIndex(0);
+    try {const found=await api.search(bookId,query);if(ticket===findLease.current)setMatches(found);}
     catch(error) {report(errorText(error));}
   };
+
+  function nextHit(direction:number) {
+    if(!occurrences.length||!scroller.current)return;
+    const index=(highlightIndex+direction+occurrences.length)%occurrences.length;
+    setHighlightIndex(index);
+    const mark=scroller.current.querySelector<HTMLElement>('[data-search-hit="'+index+'"]');
+    if(mark)scroller.current.scrollTop+=mark.getBoundingClientRect().top-scroller.current.getBoundingClientRect().top-40;
+  }
+  function highlightLine(line:string,paragraph:number) {
+    const hits=paragraphHits[paragraph];
+    if(!hits?.length)return line;
+    const nodes:ReactNode[]=[];let cursor=0;
+    for(const hit of hits) {
+      nodes.push(line.slice(cursor,hit.start));
+      nodes.push(<mark key={hit.id} data-search-hit={hit.id} className={'reader-highlight'+(hit.id===highlightIndex?' current-hit':'')}>{line.slice(hit.start,hit.end)}</mark>);
+      cursor=hit.end;
+    }
+    nodes.push(line.slice(cursor));return nodes;
+  }
 
   const addMark=async()=>{
     if (!chapter || !markAnchor) return;
     try {
-      setMarks(await api.addMark(bookId,chapter.id,markAnchor.paragraph,note));
-      setMarkAnchor(null);setNote('');report('已保存书签');
+      setMarks(await api.addMark(bookId,chapter.id,markAnchor.paragraph,note,markQuote));
+      setMarkAnchor(null);setMarkQuote('');setNote('');report('已保存书签');
     } catch(error) {report(errorText(error));}
   };
 
@@ -296,17 +454,37 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
     setSpeaking(true);speakNext(0);
   };
 
-  const rows=detail?.chapters ?? [];
-  const index=rows.findIndex(item=>item.id===active);
+  const chapters=rows??[];
+  function downloadChapters(ids:string[]) {
+    if(!ids.length){report('所选章节已离线');return;}
+    void api.enqueue(bookId,ids).then(()=>report('已加入下载队列')).catch(error=>report(errorText(error)));
+  }
+  const contextActions:MenuAction[]=context?.chapter?[
+    {label:'下载本章',disabled:!context.chapter.url||context.chapter.state==='ready',run:()=>downloadChapters([context.chapter!.id])},
+    {label:'从本章往后下载',disabled:detail?.book.source!=='web',run:()=>downloadChapters(chapters.slice(chapters.findIndex(row=>row.id===context.chapter!.id)).filter(row=>row.url&&row.state!=='ready').map(row=>row.id))},
+    {label:context.chapter.read_at?'标记为未读':'标记为已读',run:()=>void markChapter(context.chapter!.id,!context.chapter!.read_at)}
+  ]:context?[
+    {label:'复制选中文字',disabled:!context.quote,run:()=>void api.copyText(context.quote??'').catch(error=>report(errorText(error)))},
+    {label:context.quote?'添加笔记':'添加书签',run:()=>{setAutoScroll(false);setMarkAnchor({paragraph:context.paragraph??0,offset:0,percent:stableAnchor.current.percent});setMarkQuote(context.quote??'');setNote('');}}
+  ]:[];
+  const index=chapters.findIndex(item=>item.id===active);
   const css={
     '--reading-font':fontFamilies[style.font], '--reading-size':style.size+'px',
     '--reading-line':style.line, '--reading-gap':style.gap+'em',
-    '--reading-indent':style.indent?'2em':'0', '--reading-width':style.width+'px'
+    '--reading-indent':style.indent?'2em':'0', '--reading-width':style.width+'px',
+    '--reading-background':style.theme==='custom'&&style.backgroundImage?`url("${style.backgroundImage}")`:'none',
+    '--toc-width':tocWidth+'px'
   } as CSSProperties;
   return <section className={'reader theme-'+style.theme} data-testid="reader" style={css}>
     <header className="reader-top">
-      <button className="reader-action" onClick={close}><ArrowLeft size={18}/>书架</button>
-      <div className="reader-title"><b>{detail?.book.title ?? '阅读器'}</b><span>{displayChinese(chapter?.title ?? '',style.script)}</span></div>
+      <nav className="reader-entry" aria-label="阅读导航">
+        <button className="reader-action" aria-label="返回书架" title="返回书架" onClick={()=>leave(exit)}><ArrowLeft size={18}/>书架</button>
+        <button className="icon" aria-label="查看书籍详情" title="查看书籍详情" onClick={()=>leave(showDetail)}><Info size={18}/></button>
+      </nav>
+      <div className="reader-title">
+        <b title={detail?.book.title}>{detail?.book.title ?? '阅读器'}</b>
+        <span title={displayChinese(chapter?.title??'',style.script)}>{displayChinese(chapter?.title??'',style.script)}</span>
+      </div>
       <nav aria-label="阅读工具">
         <button className="icon" aria-label="目录" title="目录" aria-pressed={panel==='toc'} onClick={()=>togglePanel('toc')}><List size={19}/></button>
         <button className="icon" aria-label="书内搜索" title="书内搜索" aria-pressed={panel==='find'} onClick={()=>togglePanel('find')}><Search size={18}/></button>
@@ -324,12 +502,25 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
         {problem&&<div className="reader-message"><p role="alert">{problem}</p><button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button></div>}
         {chapter&&shown&&<article className="reader-article">
           <h1>{displayChinese(chapter.title,style.script)}</h1>
-          {shown.map((line,i)=><p key={i} data-paragraph={i}>{line}</p>)}
+          <div className="chapter-metadata" aria-label="章节信息">
+            {detail?.book.title&&<span title="作品"><BookOpen size={14} aria-hidden="true"/>{displayChinese(detail.book.title,style.script)}</span>}
+            {detail?.book.author&&<span title="作者"><Feather size={14} aria-hidden="true"/>{displayChinese(detail.book.author,style.script)}</span>}
+            {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
+            {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{chapter.updated_at.replace('T',' ').replace(/Z$/u,' UTC')}</span>}
+          </div>
+          {shown.map((line,i)=><p key={i} data-paragraph={i} onContextMenu={event=>{
+            event.preventDefault();setAutoScroll(false);
+            const selection=window.getSelection(),anchor=selection?.anchorNode;
+            const article=event.currentTarget.closest('article');
+            const quote=anchor&&article?.contains(anchor)?selection?.toString().trim()??'':'';
+            const start=selection?.rangeCount?selection.getRangeAt(0).startContainer.parentElement?.closest<HTMLElement>('[data-paragraph]'):null;
+            setContext({x:event.clientX,y:event.clientY,paragraph:quote&&start?Number(start.dataset.paragraph):i,quote});
+          }}>{highlightLine(line,i)}</p>)}
           <div className="chapter-end">
             <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
-            <button className="secondary" aria-pressed={Boolean(rows[index]?.read_at)}
-              onClick={()=>void markChapter(chapter.id,!rows[index]?.read_at)}>{rows[index]?.read_at?'标为未读':'标为已读'}</button>
-            {index+1<rows.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
+            <button className="secondary" aria-pressed={Boolean(chapters[index]?.read_at)}
+              onClick={()=>void markChapter(chapter.id,!chapters[index]?.read_at)}>{chapters[index]?.read_at?'标为未读':'标为已读'}</button>
+            {index+1<chapters.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
           </div>
         </article>}
       </div>
@@ -337,15 +528,60 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
         <div className="panel-head"><h2>{panel==='style'?'阅读设置':panel==='toc'?'章节目录':panel==='find'?'书内搜索':'书签和笔记'}</h2><button className="icon" aria-label="关闭侧栏" onClick={()=>setPanel(null)}><X size={18}/></button></div>
         {panel==='style'&&<><label className="check scope"><input type="checkbox" checked={own} onChange={()=>void switchScope()}/>仅对这本书生效</label><StyleControls value={style} change={changeStyle} reset={()=>changeStyle(defaultStyle)}/></>}
         {panel==='toc'&&<>
-          <input type="search" placeholder="搜索章节" aria-label="搜索章节" value={tocQuery} onChange={event=>setTocQuery(event.target.value)}/>
-          <div className="reader-toc">{rows.filter(item=>item.title.includes(tocQuery)||displayChinese(item.title,style.script).includes(tocQuery)).map(item=>
-            <button key={item.id} className={item.id===active?'selected':''} onClick={()=>{setPanel(null);void open(item.id);}}>
-              <span>{displayChinese(item.title,style.script)}</span><small>{item.read_at?'已读':item.state==='ready'?'离线':''}</small>
-            </button>)}</div></>}
+          <div className="reader-toc-tools">
+            <input type="search" placeholder="搜索章节" aria-label="搜索章节" value={tocQuery} onChange={event=>setTocQuery(event.target.value)}/>
+            <TocOrderSelect value={tocOrder} change={changeTocOrder}/>
+            <button className="secondary locate-chapter" onClick={locateChapter}><LocateFixed size={15}/>定位当前章</button>
+          </div>
+          <div className={virtualToc?'reader-toc virtual-toc':'reader-toc'} ref={tocList}
+            onScroll={event=>{if(virtualToc)setTocScroll(event.currentTarget.scrollTop);}}
+            onKeyDown={event=>{
+              if(!virtualToc||!(event.target instanceof HTMLButtonElement))return;
+              const offset=Number(event.target.dataset.tocIndex);
+              const target=event.key==='Home'?0:event.key==='End'?tocRows.length-1:event.key==='ArrowDown'?offset+1:event.key==='ArrowUp'?offset-1:null;
+              if(target===null)return;
+              event.preventDefault();
+              event.stopPropagation();
+              const next=Math.max(0,Math.min(tocRows.length-1,target)),list=event.currentTarget;
+              const rowTop=next*tocRowHeight;
+              if(rowTop<list.scrollTop)list.scrollTop=rowTop;
+              else if(rowTop+tocRowHeight>list.scrollTop+list.clientHeight)list.scrollTop=rowTop+tocRowHeight-list.clientHeight;
+              const button=list.querySelector<HTMLButtonElement>(`[data-toc-index="${next}"]`);
+              if(button)button.focus({preventScroll:true});
+              else tocFocus.current=next;
+              setTocScroll(list.scrollTop);
+            }}>
+            {virtualToc&&<div aria-hidden="true" style={{height:tocStart*tocRowHeight}}/>}
+            {tocRows.slice(tocStart,tocEnd).map((item,offset)=>
+            <button key={item.id} data-toc-index={tocStart+offset} style={virtualToc?{height:tocRowHeight}:undefined} className={item.id===active?'selected':''} aria-current={item.id===active?'true':undefined} onClick={()=>void open(item.id)} onContextMenu={event=>{event.preventDefault();setContext({x:event.clientX,y:event.clientY,chapter:item});}}>
+              <span className="reader-toc-title" title={displayChinese(item.title,style.script)}>{displayChinese(item.title,style.script)}{item.read_at&&<small className="toc-read">已读</small>}</span>
+              <small className="chapter-word-count" title={item.word_count===null?'下载后统计字数':'正文字数（不含空白）'}>{item.word_count===null?'—':item.word_count+'字'}</small>
+              <span className="chapter-cache" role="img" aria-label={item.state==='ready'?'已下载':'未下载'} title={item.state==='ready'?'已下载，可离线阅读':item.state==='failed'?'下载失败，点击章节重试':'未下载，打开章节时下载'}>
+                {item.state==='ready'?<CircleCheck size={16} aria-hidden="true"/>:<Circle size={16} aria-hidden="true"/>}
+              </span>
+            </button>)}
+            {virtualToc&&<div aria-hidden="true" style={{height:(tocRows.length-tocEnd)*tocRowHeight}}/>}
+          </div>
+          <div className="toc-resizer" role="separator" aria-label="调整目录宽度" aria-orientation="vertical" aria-valuemin={240} aria-valuemax={520} aria-valuenow={tocWidth} tabIndex={0}
+            onPointerDown={event=>{
+              if(event.button!==0)return;
+              tocDrag.current={x:event.clientX,width:tocWidth};
+              event.currentTarget.setPointerCapture(event.pointerId);event.preventDefault();
+            }}
+            onPointerMove={event=>{if(tocDrag.current)resizeToc(tocDrag.current.width+event.clientX-tocDrag.current.x);}}
+            onPointerUp={()=>{tocDrag.current=null;}} onLostPointerCapture={()=>{tocDrag.current=null;}}
+            onKeyDown={event=>{
+              const target=event.key==='Home'?240:event.key==='End'?520:event.key==='ArrowLeft'?tocWidth-20:event.key==='ArrowRight'?tocWidth+20:null;
+              if(target!==null){event.preventDefault();resizeToc(target);}
+            }}/>
+        </>}
         {panel==='find'&&<>
           <form className="inline" onSubmit={event=>{event.preventDefault();void search();}}><input type="search" placeholder="输入关键词" aria-label="书内关键词" value={query} onChange={event=>setQuery(event.target.value)}/><button className="icon" aria-label="执行搜索"><Search size={17}/></button></form>
+          {highlightTerm&&<div className="reader-find-nav"><span aria-live="polite">本章 {occurrences.length?highlightIndex+1:0} / {occurrences.length} 处</span>
+            <button className="secondary" disabled={!occurrences.length} onClick={()=>nextHit(-1)}>上一处</button><button className="secondary" disabled={!occurrences.length} onClick={()=>nextHit(1)}>下一处</button>
+            <button className="plain" onClick={()=>setHighlightTerm('')}>清除高亮</button></div>}
           {matches?.length===0&&<p className="muted">在已保存的正文中没有找到结果。</p>}
-          <div className="results">{matches?.map((item,i)=><button key={i} onClick={()=>{setPanel(null);void open(item.chapterId,{paragraph:item.paragraph,offset:item.offset,percent:1});}}><b>{displayChinese(item.title,style.script)}</b><small>{displayChinese(item.text,style.script)}</small></button>)}</div></>}
+          <div className="results">{matches?.map((item,i)=><button key={i} onClick={()=>{highlightTarget.current=item;void open(item.chapterId,{paragraph:item.paragraph,offset:item.offset,percent:1});}}><b>{displayChinese(item.title,style.script)}</b><small>{displayChinese(item.text,style.script)}</small></button>)}</div></>}
         {panel==='marks'&&<>
           <button className="secondary" disabled={!chapter?.paragraphs} onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
           {!marks.length&&<Empty title="还没有书签" description="把当前段落保存下来，下次就能跳回这里。"/>}
@@ -357,11 +593,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,report}:Prop
     </div>
     <footer className="reader-bottom">
       <button className="reader-action" disabled={index<1||busy} onClick={()=>go(-1)}><ChevronLeft size={18}/>上一章</button>
-      <div className="reading-progress"><small>{index>=0?index+1:0} / {rows.length} 章</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
-      <button className="reader-action" disabled={index<0||index+1>=rows.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
+      <div className="reading-progress"><small>目录 {index>=0?index+1:0} / {chapters.length}</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
+      <button className="reader-action" disabled={index<0||index+1>=chapters.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
-    {markAnchor&&<Dialog title="添加书签" close={()=>setMarkAnchor(null)}>
-      <p className="muted">{chapter?.paragraphs?.[markAnchor.paragraph]}</p>
+    {context&&<ContextMenu x={context.x} y={context.y} actions={contextActions} close={()=>setContext(null)}/>}
+    {markAnchor&&<Dialog title="添加书签" close={()=>{setMarkAnchor(null);setMarkQuote('');}}>
+      <p className="muted">{markQuote||chapter?.paragraphs?.[markAnchor.paragraph]}</p>
       <label className="stack">笔记（可选）<textarea value={note} rows={3} onChange={event=>setNote(event.target.value)}/></label>
       <div className="dialog-actions"><button className="primary" onClick={()=>void addMark()}>保存书签</button></div>
     </Dialog>}

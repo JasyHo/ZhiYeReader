@@ -1,14 +1,18 @@
 const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const { normalize } = require('./text.cjs');
+const { isSudu } = require('./sources.cjs');
+const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
+const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
 
-const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', mode: 'scroll', script: 'original', scrollSpeed: 32 });
-const themes = ['paper', 'white', 'green', 'night'];
+const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32, preloadCount: 2 });
+const themes = ['paper', 'white', 'green', 'night', 'custom'];
 const fonts = ['song', 'hei', 'kai', 'system'];
+const backupTableVersions={chapter_reads:2,collections:3,collection_books:3};
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
-  chapters: ['id','book_id','origin','ordinal','title','url','body','state','error'],
+  chapters: ['id','book_id','origin','ordinal','title','url','body','state','error','word_count','updated_at'],
   editions: ['book_id','url','label'],
   progress: ['book_id','chapter_id','paragraph','offset','percent','updated'],
   settings: ['key','value'],
@@ -23,10 +27,14 @@ const tabs = {
 function validStyle(value = {}) {
   const result = { ...defaults };
   if (themes.includes(value.theme)) result.theme = value.theme;
+  if (typeof value.backgroundImage === 'string' && value.backgroundImage.length <= 7 * 1024 * 1024 &&
+      /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/iu.test(value.backgroundImage)) result.backgroundImage = value.backgroundImage;
+  if (result.theme === 'custom' && !result.backgroundImage) result.theme = 'paper';
   if (fonts.includes(value.font)) result.font = value.font;
   if (value.mode === 'page') result.mode = 'page';
   if (['simplified','traditional'].includes(value.script)) result.script = value.script;
   if (typeof value.indent === 'boolean') result.indent = value.indent;
+  if (Number.isFinite(value.preloadCount)) result.preloadCount=Math.max(0,Math.min(3,Math.floor(value.preloadCount)));
   for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120]]) {
     if (Number.isFinite(value[key])) result[key] = Math.max(min, Math.min(max, value[key]));
   }
@@ -53,6 +61,10 @@ class Library {
       'CREATE INDEX IF NOT EXISTS collection_book_lookup ON collection_books(book_id);' +
       "UPDATE jobs SET state='paused' WHERE state='running';"
     );
+    const columns=new Set(this.all('PRAGMA table_info(chapters)').map(column=>column.name));
+    if(!columns.has('word_count'))this.db.exec('ALTER TABLE chapters ADD COLUMN word_count INTEGER');
+    if(!columns.has('updated_at'))this.db.exec("ALTER TABLE chapters ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    this.backfillChapterCounts();
   }
 
   get(sql, ...args) { return this.db.prepare(sql).get(...args); }
@@ -71,49 +83,88 @@ class Library {
     }
   }
 
-  add(manifest) {
+  add(manifest, {toShelf=true}={}) {
     return this.transaction(() => {
-      const existing = this.get('SELECT id FROM books WHERE origin=?', manifest.key);
+      const existing = this.get("SELECT id,NOT EXISTS(SELECT 1 FROM settings s WHERE s.key='off-shelf:'||books.id) AS shelved FROM books WHERE origin=?", manifest.key);
+      if (existing && !toShelf) return {id:existing.id,added:0,existing:true};
       const id = existing?.id || randomUUID();
       const now = Date.now();
       if (!existing) this.run('INSERT INTO books VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         id, manifest.key, manifest.title, manifest.author, manifest.categories, manifest.description,
         manifest.source, manifest.url, now, now, 'reading', 0);
+      if (!toShelf || existing && !existing.shelved) this.setShelfMembership(id,toShelf);
       const sourceKey='source-for-book:'+id;
       const source = manifest.sourceId && manifest.sourceRequest ? {id:manifest.sourceId,request:manifest.sourceRequest} :
         manifest.sourceId || manifest.sourceDefinition;
       if (source && !this.getSetting(sourceKey,null)) this.putSetting(sourceKey,source);
+      this.fillBookMetadata(id,manifest);
+      if(manifest.completeSuduCatalog)this.putSetting('sudu-catalog-complete:'+id,true);
       const changed = this.addChapters(id, manifest.chapters);
       if (changed) this.run('UPDATE books SET updated=? WHERE id=?', now, id);
-      return { id, added: changed, existing: Boolean(existing) };
+      return { id, added: changed, existing: Boolean(existing?.shelved) };
     });
+  }
+
+  setShelfMembership(id, shelved) {
+    if (typeof shelved !== 'boolean') throw new Error('书架状态无效。');
+    if (!this.get('SELECT 1 FROM books WHERE id=?',id)) throw new Error('这本书已不存在。');
+    const key='off-shelf:'+id;
+    if (shelved) this.run('DELETE FROM settings WHERE key=?',key);
+    else this.putSetting(key,true);
   }
 
   addChapters(book, chapters) {
     const insert = this.db.prepare('INSERT OR IGNORE INTO chapters(id,book_id,origin,ordinal,title,url,body,state) VALUES(?,?,?,?,?,?,?,?)');
-    const reorder = this.db.prepare('UPDATE chapters SET ordinal=?,title=? WHERE book_id=? AND origin=?');
+    const reorder = this.db.prepare("UPDATE chapters SET ordinal=?,title=?,word_count=CASE WHEN body IS NULL OR word_count IS NULL THEN COALESCE(?,word_count) ELSE word_count END,updated_at=CASE WHEN ?<>'' THEN ? ELSE updated_at END WHERE book_id=? AND origin=?");
     const current = new Set(chapters.map(chapter => chapter.key));
     const removed = this.all('SELECT origin,title FROM chapters WHERE book_id=? ORDER BY ordinal',book).filter(chapter=>!current.has(chapter.origin));
     let changed = 0;
     chapters.forEach((chapter, index) => {
       const body = chapter.paragraphs ? JSON.stringify(chapter.paragraphs) : null;
       changed += Number(insert.run(randomUUID(), book, chapter.key, index, chapter.title, chapter.url || '', body, body ? 'ready' : 'available').changes);
-      reorder.run(index, chapter.title, book, chapter.key);
+      const updated=updateTime(chapter.updated_at);
+      reorder.run(index,chapter.title,chapter.paragraphs?countWords(chapter.paragraphs):wordCount(chapter.word_count),updated,updated,book,chapter.key);
     });
-    removed.forEach((chapter,index)=>reorder.run(chapters.length+index,chapter.title,book,chapter.origin));
+    removed.forEach((chapter,index)=>this.run('UPDATE chapters SET ordinal=? WHERE book_id=? AND origin=?',chapters.length+index,book,chapter.origin));
     return changed;
   }
 
-  books() {
-    return this.all("SELECT b.*, p.chapter_id, p.paragraph, p.percent, p.updated AS last_read, current.title AS current_title, current.ordinal AS current_ordinal, COUNT(c.id) AS total, COALESCE(SUM(c.state='ready'),0) AS saved, COUNT(cr.chapter_id) AS read_count, COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes, COALESCE(r.seconds,0) AS seconds FROM books b LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id GROUP BY b.id ORDER BY b.pinned DESC, COALESCE(p.updated,b.created) DESC");
+  backfillChapterCounts() {
+    const rows=this.all('SELECT id,body FROM chapters WHERE body IS NOT NULL AND word_count IS NULL');
+    const update=this.db.prepare('UPDATE chapters SET word_count=? WHERE id=?');
+    for(const row of rows)update.run(countWords(JSON.parse(row.body)),row.id);
+  }
+
+  books(includeOffShelf=false) {
+    return this.bookSummaries({includeOffShelf});
+  }
+
+  bookSummaries({id,includeOffShelf}) {
+    const where=id!==undefined?'WHERE b.id=?':includeOffShelf?'':'WHERE hidden.key IS NULL';
+    const books=this.all(`SELECT b.*,hidden.key IS NULL AS shelved,
+      EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover,
+      EXISTS(SELECT 1 FROM settings s WHERE s.key='sudu-catalog-complete:'||b.id) AS complete_sudu_catalog,
+      p.chapter_id,p.paragraph,p.percent,p.updated AS last_read,current.title AS current_title,current.ordinal AS current_ordinal,
+      COUNT(c.id) AS total,COALESCE(SUM(c.state='ready'),0) AS saved,COUNT(cr.chapter_id) AS read_count,
+      COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes,
+      COALESCE(r.seconds,0) AS seconds FROM books b
+      LEFT JOIN settings hidden ON hidden.key='off-shelf:'||b.id
+      LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id
+      LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id
+      ${where} GROUP BY b.id ORDER BY b.pinned DESC,COALESCE(p.updated,b.created) DESC`,...(id!==undefined?[id]:[]));
+    return books.map(book=>({...book,
+      synopsis_placeholder:isSudu(book.url)&&suduDescriptionPlaceholder(book.description),
+      catalog_incomplete:isSudu(book.url)&&book.total>=999&&!book.complete_sudu_catalog
+    }));
   }
 
   detail(id) {
-    const book = this.books().find(item => item.id === id);
-    if (!book) throw new Error('书架里没有这本书。');
+    if (typeof id!=='string'||!id) throw new Error('这本书已不存在。');
+    const [book]=this.bookSummaries({id});
+    if (!book) throw new Error('这本书已不存在。');
     return {
       book,
-      chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
+      chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,c.word_count,c.updated_at,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
       position: this.get('SELECT * FROM progress WHERE book_id=?', id) || null,
       editions: this.all('SELECT url,label FROM editions WHERE book_id=?', id)
     };
@@ -122,11 +173,12 @@ class Library {
   chapter(id) {
     const row = this.get('SELECT * FROM chapters WHERE id=?', id);
     if (!row) throw new Error('这个章节已不存在。');
-    return { id: row.id, title: row.title, paragraphs: row.body ? JSON.parse(row.body) : null, state: row.state };
+    return { id: row.id, title: row.title, paragraphs: row.body ? JSON.parse(row.body) : null, state: row.state, word_count:row.word_count, updated_at:row.updated_at };
   }
 
-  setBody(id, paragraphs) {
-    this.run("UPDATE chapters SET body=?,state='ready',error='' WHERE id=?", JSON.stringify(paragraphs), id);
+  setBody(id, paragraphs, metadata={}) {
+    const updated=updateTime(metadata.updated_at);
+    this.run("UPDATE chapters SET body=?,word_count=?,updated_at=CASE WHEN ?<>'' THEN ? ELSE updated_at END,state='ready',error='' WHERE id=?", JSON.stringify(paragraphs),countWords(paragraphs),updated,updated,id);
   }
 
   refresh(id, catalog) {
@@ -134,6 +186,8 @@ class Library {
       const book = this.get('SELECT * FROM books WHERE id=?', id);
       if (!book || book.origin !== catalog.key) throw new Error('书源地址与书架条目不一致。');
       const added = this.addChapters(id, catalog.chapters);
+      this.fillBookMetadata(id,catalog);
+      if(catalog.completeSuduCatalog)this.putSetting('sudu-catalog-complete:'+id,true);
       if (added) this.run('UPDATE books SET updated=? WHERE id=?', Date.now(), id);
       return added;
     });
@@ -149,36 +203,61 @@ class Library {
     });
   }
 
-  switchEdition(bookId, catalog) {
+  editionPlan(bookId, catalog) {
+    const book = this.get('SELECT url FROM books WHERE id=?', bookId);
+    if (!book || !this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?', bookId, catalog.url)) {
+      throw new Error('请先添加并验证备用书源。');
+    }
+    const old = this.all(`SELECT c.id,c.title,c.body IS NOT NULL AS cached,
+      EXISTS(SELECT 1 FROM chapter_reads r WHERE r.chapter_id=c.id) AS read,
+      EXISTS(SELECT 1 FROM marks m WHERE m.chapter_id=c.id) AS marked
+      FROM chapters c WHERE c.book_id=? ORDER BY c.ordinal,c.id`, bookId);
+    const match = new Map();
+    for (const chapter of old) {
+      const key = normalize(chapter.title);
+      if (key) match.set(key, match.has(key) ? null : chapter);
+    }
+    const keys = catalog.chapters.map(chapter=>normalize(chapter.title));
+    const frequency = new Map();
+    for (const key of keys) frequency.set(key,(frequency.get(key)||0)+1);
+    const matches = keys.map(key=>frequency.get(key)===1?match.get(key):undefined);
+    const kept = new Set(matches.filter(Boolean).map(chapter=>chapter.id));
+    const progress = this.get('SELECT chapter_id,paragraph,offset FROM progress WHERE book_id=?', bookId);
+    const from = old.find(chapter=>chapter.id===progress?.chapter_id);
+    const target = from?matches.findIndex(chapter=>chapter?.id===from.id):-1;
+    const unmatched = old.filter(chapter=>!kept.has(chapter.id)).map(chapter=>{
+      const reasons=[];
+      if (chapter.id===from?.id) reasons.push('阅读进度');
+      if (chapter.cached) reasons.push('离线正文');
+      if (chapter.read) reasons.push('已读');
+      if (chapter.marked) reasons.push('书签或笔记');
+      return {title:chapter.title,reasons};
+    });
+    const matched=[],added=[];
+    catalog.chapters.forEach((chapter,index)=>{
+      if (matches[index]) matched.push({from:matches[index].title,to:chapter.title});
+      else added.push(chapter.title);
+    });
+    let blocker='';
+    if (unmatched.some(chapter=>chapter.reasons.length)) blocker='新目录无法匹配部分有阅读记录或离线正文的章节。可把新版本单独加入书架。';
+    else if (!matched.length) blocker='两个目录没有可靠的同名章节。';
+    else if (this.get('SELECT 1 FROM books WHERE origin=? AND id<>?', catalog.key, bookId)) blocker='该版本已作为另一册加入书架。';
+    else if (this.get("SELECT 1 FROM jobs j JOIN chapters c ON c.id=j.chapter_id WHERE c.book_id=? AND j.state IN ('queued','running')", bookId)) {
+      blocker='请先暂停这本书的下载任务，再预览对照。';
+    }
+    const comparison={
+      currentUrl:book.url,targetUrl:catalog.url,matched,added,unmatched,blocker,
+      progress:from?{title:from.title,targetTitle:catalog.chapters[target]?.title??null,
+        ordinal:target<0?null:target+1,paragraph:progress.paragraph+1,offset:progress.offset}:null
+    };
+    return {book,old,matches,kept,comparison};
+  }
+
+  switchEdition(bookId, catalog, expected) {
     return this.transaction(() => {
-      const book = this.get('SELECT * FROM books WHERE id=?', bookId);
-      if (!book || !this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?', bookId, catalog.url)) {
-        throw new Error('请先添加并验证备用书源。');
-      }
-      if (this.get("SELECT 1 FROM jobs j JOIN chapters c ON c.id=j.chapter_id WHERE c.book_id=? AND j.state IN ('queued','running')", bookId)) {
-        throw new Error('请先暂停这本书的下载任务。');
-      }
-      if (this.get('SELECT 1 FROM books WHERE origin=? AND id<>?', catalog.key, bookId)) throw new Error('该版本已作为另一册加入书架。');
-      const old = this.all('SELECT c.id,c.title,c.body,EXISTS(SELECT 1 FROM chapter_reads r WHERE r.chapter_id=c.id) OR EXISTS(SELECT 1 FROM marks m WHERE m.chapter_id=c.id) AS marked FROM chapters c WHERE c.book_id=?', bookId);
-      const match = new Map();
-      old.forEach(chapter => {
-        const key = normalize(chapter.title);
-        match.set(key, match.has(key) ? null : chapter);
-      });
-      const frequency = new Map();
-      catalog.chapters.forEach(chapter=>{ const key=normalize(chapter.title); frequency.set(key,(frequency.get(key)||0)+1); });
-      const matches = catalog.chapters.map(chapter => {
-        const key = normalize(chapter.title);
-        return frequency.get(key) === 1 ? match.get(key) : null;
-      });
-      const progress = this.get('SELECT chapter_id FROM progress WHERE book_id=?', bookId);
-      const localChapters = new Set(old.filter(chapter => chapter.body||chapter.marked).map(chapter => chapter.id));
-      matches.filter(Boolean).forEach(chapter => localChapters.delete(chapter.id));
-      if ((progress && !matches.some(chapter => chapter?.id === progress.chapter_id)) || localChapters.size) {
-        throw new Error('新目录无法匹配当前进度、已读、书签或部分已下载章节。可把新版本单独加入书架。');
-      }
-      if (!matches.some(Boolean)) throw new Error('两个目录没有可靠的同名章节。');
-      const kept = new Set(matches.filter(Boolean).map(chapter => chapter.id));
+      const {book,old,matches,kept,comparison}=this.editionPlan(bookId,catalog);
+      if (comparison.blocker) throw new Error(comparison.blocker);
+      if (expected && JSON.stringify(expected)!==JSON.stringify(comparison)) throw new Error('书库在预览后有变化，请重新查看章节对照。');
       old.filter(chapter => !kept.has(chapter.id)).forEach(chapter => this.run('DELETE FROM chapters WHERE id=?', chapter.id));
       catalog.chapters.forEach((chapter, index) => {
         const previous = matches[index];
@@ -186,6 +265,8 @@ class Library {
           chapter.key, index, chapter.title, chapter.url, previous.id);
       });
       this.addChapters(bookId, catalog.chapters);
+      this.putSetting('sudu-catalog-complete:'+bookId,Boolean(catalog.completeSuduCatalog));
+      if(!catalog.completeSuduCatalog)this.run('DELETE FROM settings WHERE key=?','sudu-catalog-complete:'+bookId);
       this.run('UPDATE books SET origin=?,url=?,updated=? WHERE id=?', catalog.key, catalog.url, Date.now(), bookId);
       const sourceKey='source-for-book:'+bookId;
       const source = catalog.sourceId && catalog.sourceRequest ? {id:catalog.sourceId,request:catalog.sourceRequest} :
@@ -198,15 +279,46 @@ class Library {
     });
   }
 
-  updateBook(id, fields) {
+  deleteBook(id) {
+    return this.transaction(()=>{
+      const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
+      if(!deleted)return false;
+      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id);
+      this.putSetting('reading-tabs',this.workspaceTabs());
+      return true;
+    });
+  }
+
+  bookCover(id) {
+    const cover=this.getSetting('cover-for-book:'+id,'');
+    return typeof cover==='string'&&/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/iu.test(cover)?cover:'';
+  }
+
+  fillBookMetadata(id, {description,cover}) {
+    const book=this.get('SELECT url,description FROM books WHERE id=?',id);
+    if(!book)return false;
+    const sudu=isSudu(book.url);
+    const addDescription=Boolean(description&&(!book.description||sudu&&suduDescriptionPlaceholder(book.description))
+      &&(!sudu||!suduDescriptionPlaceholder(description)));
+    const addCover=Boolean(cover&&!this.bookCover(id));
+    if(addCover)this.putSetting('cover-for-book:'+id,cover);
+    if(addCover||addDescription)this.run('UPDATE books SET description=?,updated=? WHERE id=?',
+      addDescription?description:book.description,Date.now(),id);
+    return addCover||addDescription;
+  }
+
+  updateBook(id, fields, cover='') {
     const book = this.detail(id).book;
     const title = String(fields.title ?? book.title).trim().slice(0,160);
     if (!title) throw new Error('书名不能为空。');
     const state = ['reading','later','finished'].includes(fields.state) ? fields.state : book.state;
-    this.run('UPDATE books SET title=?,author=?,categories=?,state=?,pinned=? WHERE id=?', title,
-      String(fields.author ?? book.author).trim().slice(0,120),
-      String(fields.categories ?? book.categories).trim().slice(0,120), state,
-      fields.pinned === undefined ? book.pinned : Number(Boolean(fields.pinned)), id);
+    this.transaction(()=>{
+      this.run('UPDATE books SET title=?,author=?,categories=?,description=?,state=?,pinned=?,updated=? WHERE id=?',title,
+        String(fields.author??book.author).trim().slice(0,120),String(fields.categories??book.categories).trim().slice(0,120),
+        String(fields.description??book.description).trim().slice(0,2000),state,
+        fields.pinned===undefined?book.pinned:Number(Boolean(fields.pinned)),cover?Date.now():book.updated,id);
+      if(cover)this.putSetting('cover-for-book:'+id,cover);
+    });
     return this.detail(id);
   }
 
@@ -326,11 +438,12 @@ class Library {
     return this.all('SELECT m.*,c.title FROM marks m JOIN chapters c ON c.id=m.chapter_id WHERE m.book_id=? ORDER BY m.created DESC', book);
   }
 
-  addMark(book, chapter, paragraph, note) {
+  addMark(book, chapter, paragraph, note, selectedQuote) {
     const row = this.get('SELECT body FROM chapters WHERE id=? AND book_id=?', chapter, book);
     const body = row?.body && JSON.parse(row.body);
     if (!body?.[paragraph]) throw new Error('请在可读正文中添加书签。');
-    this.run('INSERT INTO marks VALUES(?,?,?,?,?,?,?)', randomUUID(), book, chapter, paragraph, body[paragraph].slice(0,180), String(note || '').slice(0,1000), Date.now());
+    const quote=typeof selectedQuote==='string'&&selectedQuote.trim()?selectedQuote.trim().slice(0,500):body[paragraph].slice(0,180);
+    this.run('INSERT INTO marks VALUES(?,?,?,?,?,?,?)', randomUUID(), book, chapter, paragraph, quote, String(note || '').slice(0,1000), Date.now());
     return this.marks(book);
   }
 
@@ -350,24 +463,30 @@ class Library {
     return { format: 'zhiye-library', version: 3, tables };
   }
 
-  restore(backup) {
+  validateBackup(backup) {
     if (backup?.format !== 'zhiye-library' || ![1,2,3].includes(backup.version) || !backup.tables) throw new Error('这不是有效的纸页备份。');
+    for (const name of Object.keys(tabs)) {
+      if (backup.version >= (backupTableVersions[name] ?? 1) && !Array.isArray(backup.tables[name])) throw new Error('备份缺少 ' + name + ' 数据。');
+    }
+  }
+
+  restore(backup) {
+    this.validateBackup(backup);
     return this.transaction(() => {
       for (const name of Object.keys(tabs).reverse()) this.run('DELETE FROM ' + name);
       for (const [name,columns] of Object.entries(tabs)) {
-        const introduced={chapter_reads:2,collections:3,collection_books:3};
-        const rows = backup.version < (introduced[name] ?? 1) ? [] : backup.tables[name];
-        if (!Array.isArray(rows)) throw new Error('备份缺少 ' + name + ' 数据。');
+        const rows = backup.version < (backupTableVersions[name] ?? 1) ? [] : backup.tables[name];
         const statement = this.db.prepare('INSERT INTO ' + name + '(' + columns.join(',') + ') VALUES(' + columns.map(() => '?').join(',') + ')');
         for (const row of rows) {
           if (name === 'chapters' && row.body !== null &&
               !JSON.parse(row.body).every(line => typeof line === 'string')) throw new Error('备份中的正文格式无效。');
           if (name === 'settings') JSON.parse(row.value);
-          const values = columns.map(column => row[column]);
+          const values = columns.map(column => column==='word_count'?wordCount(row[column]):column==='updated_at'?updateTime(row[column]):row[column]);
           if (name === 'jobs' && ['running','queued'].includes(row.state)) values[1] = 'paused';
           statement.run(...values);
         }
       }
+      this.backfillChapterCounts();
     });
   }
 

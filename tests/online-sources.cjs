@@ -34,6 +34,7 @@ async function search() {
   await page.getByRole('searchbox',{name:'书名或作者'}).fill('海边');
   await buttons('搜索图书').click();
   await shown(page.locator('.online-search-results button').first());
+  await shown(buttons('搜索图书'));
 }
 
 async function disableSource(name) {
@@ -56,6 +57,43 @@ async function run() {
   await launch();
   await nav('书源管理').click();
   await disableSource('速读谷');
+  await buttons('删除 速读谷').click();
+  await buttons('确认删除',modal('删除书源')).click();
+  await shown(buttons('恢复内置书源'));
+  assert.equal(await page.getByRole('heading',{name:'速读谷',exact:true}).count(),0);
+  await buttons('恢复内置书源').click();
+  await shown(page.getByRole('heading',{name:'速读谷',exact:true}));
+  await disableSource('速读谷');
+  await buttons('链接导入').click();
+  const suite=modal('链接导入书源');
+  await suite.getByRole('textbox',{name:'书源链接'}).fill(origin+'/share-many');
+  await buttons('导入链接',suite).click();
+  await shown(page.getByText(/51 个已导入为停用/u));
+  const filter=page.getByRole('searchbox',{name:'筛选书源'});
+  await filter.fill('套装');
+  await buttons('全选筛选结果').click();
+  await shown(page.getByText('已选 51 个',{exact:true}));
+  await buttons('下一页').click();
+  const last=page.getByRole('checkbox',{name:'选中 套装 50',exact:true});
+  assert.equal(await last.isChecked(),true);
+  await last.uncheck();
+  await shown(page.getByText('已选 50 个',{exact:true}));
+  await buttons('启用选中').click();
+  await shown(page.getByText('已启用 50 个书源',{exact:true}));
+  assert.equal(await page.getByRole('checkbox',{name:'启用 套装 50',exact:true}).isChecked(),false);
+  await buttons('停用选中').click();
+  await shown(page.getByText('已停用 50 个书源',{exact:true}));
+  await buttons('删除选中').click();
+  await buttons('取消',modal('删除书源')).click();
+  await shown(page.getByText('已选 50 个',{exact:true}));
+  await buttons('删除选中').click();
+  await buttons('确认删除',modal('删除书源')).click();
+  await shown(buttons('删除 套装 50'));
+  assert.equal(await page.locator('.source-row').count(),1);
+  await buttons('删除 套装 50').click();
+  await buttons('确认删除',modal('删除书源')).click();
+  await shown(page.getByRole('heading',{name:'没有匹配的书源'}));
+  console.log('PASS 筛选后跨页全选、独立勾选、批量启停、取消删除、批量删除、单条删除和恢复内置书源');
   await nav('在线搜书').click();
   await page.getByRole('searchbox',{name:'书名或作者'}).fill('纸上航线');
   await buttons('搜索网页').click();
@@ -85,7 +123,7 @@ async function run() {
   await shown(page.getByRole('heading',{name:'海湾 CSS',exact:true}));
 
   const file=join(profile,'sources.json');
-  const scripted={...css,bookSourceName:'脚本示例',bookSourceUrl:origin+'/js/',searchUrl:'@js:ignored'};
+  const scripted={...css,bookSourceName:'脚本示例',bookSourceUrl:origin+'/legacy-app-js/',searchUrl:'@js:java.ajax("https://example.com/")'};
   const broken={...css,bookSourceName:'失败示例',bookSourceUrl:origin+'/broken/',searchUrl:'/unavailable'};
   await writeFile(file,JSON.stringify([css,json,scripted,broken,{bookSourceName:'错误结构'}]));
   await selectFile('open',file);
@@ -105,6 +143,7 @@ async function run() {
   assert.equal(exported.find(item=>item.bookSourceName==='速读谷').enabled,false);
   console.log('PASS 添加、文件导入、去重、编辑、启停、原格式导出');
 
+  await disableSource('海湾 CSS');
   await buttons('测试 海湾 CSS').click();
   let testing=modal('测试 海湾 CSS');
   await testing.getByRole('searchbox',{name:'测试书名或作者'}).fill('海边');
@@ -112,6 +151,8 @@ async function run() {
   await shown(testing.getByRole('heading',{name:'完整测试通过'}));
   await shown(testing.getByText('目录 · 通过 · 2 章',{exact:true}));
   await shown(testing.getByText('正文 · 通过 · 3 段',{exact:true}));
+  await buttons('启用此书源',testing).click();
+  await shown(page.getByText('已启用 海湾 CSS',{exact:true}));
   await buttons('关闭',testing).click();
   await buttons('测试 失败示例').click();
   testing=modal('测试 失败示例');
@@ -141,6 +182,28 @@ async function run() {
   await nav('在线搜书').click();
   await search();
   assert.equal(await page.locator('.online-search-results').getByText('海边的纸船',{exact:true}).count(),0);
+  await nav('书源管理').click();
+  await buttons('链接导入').click();
+  const scriptedImport=modal('链接导入书源');
+  await scriptedImport.getByRole('textbox',{name:'书源链接'}).fill(origin+'/share-js');
+  await buttons('导入链接',scriptedImport).click();
+  await shown(page.getByRole('heading',{name:'雾港脚本书源'}));
+  await buttons('测试 雾港脚本书源').click();
+  const scriptedTest=modal('测试 雾港脚本书源');
+  await scriptedTest.getByRole('searchbox',{name:'测试书名或作者'}).fill('雾港');
+  await buttons('开始测试',scriptedTest).click();
+  await shown(scriptedTest.getByRole('heading',{name:'完整测试通过'}));
+  await buttons('关闭',scriptedTest).click();
+  await nav('在线搜书').click();
+  await page.getByRole('combobox',{name:'搜索范围'}).selectOption({label:'雾港脚本书源'});
+  await page.getByRole('searchbox',{name:'书名或作者'}).fill('雾港');
+  await buttons('搜索图书').click();
+  await page.locator('.online-search-results button').click();
+  await shown(importing.getByRole('heading',{name:'已识别 2 章'}));
+  await importing.getByRole('spinbutton',{name:'结束章节'}).fill('1');
+  await buttons('加入书架',importing).click();
+  await shown(page.locator('.book-page').getByText(/2 章 · 1 章已离线/u));
+  await nav('在线搜书').click();
   await mkdir(join(root,'test-results'),{recursive:true});
   await page.screenshot({path:join(root,'test-results','online-search.png')});
   await nav('书源管理').click();
@@ -151,13 +214,17 @@ async function run() {
   await buttons('打开作品 海边的纸船').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText('第二页的完整内容。',{exact:true}));
-  await page.getByRole('button',{name:'书架',exact:true}).click();
-  await buttons('返回').click();
+  await buttons('返回书架',page.locator('.reader-top')).click();
   await buttons('打开作品 纸上航线').click();
   await buttons('开始阅读').click();
   await shown(page.locator('.reader-article p').getByText(/fresh\/chapter-1 的离线验收正文/u));
+  await buttons('返回书架',page.locator('.reader-top')).click();
+  await buttons('打开作品 雾港的回信').click();
+  await buttons('开始阅读').click();
+  await shown(page.locator('.reader-article p').getByText('这段正文经 Legado 脚本读取。',{exact:true}));
   assert.deepEqual(errors,[]);
   console.log('PASS 停用书源从在线搜索排除；停站并重启后仍可阅读已保存的两页正文');
+  console.log('PASS 原始 Legado 脚本通过链接导入、搜索、目录和下载，停站重启后可离线阅读');
 }
 
 run().catch(async error=>{
