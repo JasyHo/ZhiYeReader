@@ -30,8 +30,10 @@ async function run() {
     const api=window.readerApi,saved=await api.sample(),detail=await api.detail(saved.id),chapter=detail.chapters[0];
     await api.progress(saved.id,chapter.id,{paragraph:1,offset:2,percent:0.35});
     await api.addMark(saved.id,chapter.id,1,'升级保留笔记');await api.setRead(saved.id,chapter.id,true);
-    const style=(await api.style(null)).style;await api.saveStyle(null,{...style,size:24,theme:'custom',backgroundImage:png});
-    return {id:saved.id,chapter:chapter.id,body:(await api.chapter(chapter.id,false)).paragraphs};
+    const style=(await api.style(null)).style;
+    const {style:storedStyle}=await api.saveStyle(null,{...style,size:24,theme:'custom',backgroundImage:png});
+    return {id:saved.id,chapter:chapter.id,body:(await api.chapter(chapter.id,false)).paragraphs,
+      theme:storedStyle.theme,backgroundImage:storedStyle.backgroundImage??''};
   },'data:image/png;base64,'+coverPng.toString('base64'));
   await close();await launch(target);
   assert.equal(await app.evaluate(({app})=>app.getVersion()),version);
@@ -45,8 +47,9 @@ async function run() {
     },old);
   }
   const kept=await retained();assert.equal(kept.offset,2);assert.equal(kept.paragraph,1);assert.equal(kept.read,true);
-  assert.equal(kept.note,'升级保留笔记');assert.equal(kept.style.size,24);assert.equal(kept.style.theme,'custom');assert.deepEqual(kept.body,old.body);
-  console.log('PASS 旧程序书库升级至 '+version+'，正文、进度、背景、笔记和已读保留，迁移前生成快照');
+  assert.equal(kept.note,'升级保留笔记');assert.equal(kept.style.size,24);assert.equal(kept.style.theme,old.theme);
+  assert.equal(kept.style.backgroundImage,old.backgroundImage);assert.deepEqual(kept.body,old.body);
+  console.log('PASS 旧程序书库升级至 '+version+'，正文、进度、已有背景、笔记和已读保留，迁移前生成快照');
   await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('heading',{name:'升级自动备份',exact:true}).waitFor();
   await page.evaluate(id=>window.readerApi.deleteBook(id),old.id);
