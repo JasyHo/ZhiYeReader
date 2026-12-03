@@ -13,6 +13,31 @@ function replacementRegex(pattern) {
   return new RE2(pattern.replace(/\\([!<>=:"'\/！？，。；：、“”‘’（）《》【】])/gu,'$1'),'gu');
 }
 
+function replaceRuleText(text,regex,replacement) {
+  // RE2 reports code-point offsets. Native replacement uses UTF-16 offsets and
+  // advances past empty matches, which RE2's global replacement does not do.
+  let offsets;
+  if(/[\u{10000}-\u{10FFFF}]/u.test(text)) {
+    offsets=[0];
+    for(const character of text)offsets.push(offsets.at(-1)+character.length);
+  }
+  let point=0;
+  return RegExp.prototype[Symbol.replace].call({
+    flags:'gu',global:true,unicode:true,lastIndex:0,
+    exec(input) {
+      if(this.lastIndex>input.length)return null;
+      if(offsets)while(offsets[point]<this.lastIndex)point++;
+      regex.lastIndex=offsets?point:this.lastIndex;
+      const match=regex.exec(input);
+      if(!match)return null;
+      point=match.index;
+      if(offsets)match.index=offsets[point];
+      this.lastIndex=match.index+match[0].length;
+      return match;
+    }
+  },text,replacement);
+}
+
 function asText(value) {
   if (isNode(value)) return value.textContent ?? '';
   if (['string','number','boolean'].includes(typeof value)) return String(value);
@@ -177,7 +202,7 @@ function scriptValues(root,rule,mode,script) {
   const regex=pattern?replacementRegex(pattern):null;
   return values.map(value=>{
     const text=outputText(value,mode);
-    return regex?text.replace(regex,replacement):text;
+    return regex?replaceRuleText(text,regex,replacement):text;
   }).filter(text=>text.trim());
 }
 
@@ -201,7 +226,7 @@ function ruleValues(root,value,mode,script) {
     if(!usable.length)continue;
     if(!pattern||mode==='rows')return usable;
     const regex=replacementRegex(pattern);
-    return usable.map(text=>text.replace(regex,replacement));
+    return usable.map(text=>replaceRuleText(text,regex,replacement));
   }
   return [];
 }
@@ -219,7 +244,7 @@ function paragraphs(root,rule,replaceRule,script) {
   let content=field(root,rule,'content',script);
   if(replaceRule) {
     const [pattern,replacement='']=String(replaceRule).replace(/^##/u,'').split('##');
-    if(pattern)content=content.replace(replacementRegex(pattern),replacement);
+    if(pattern)content=replaceRuleText(content,replacementRegex(pattern),replacement);
   }
   return /<(?:[a-z][\w:-]*)(?:\s|\/?>)/i.test(content)?htmlParagraphs(content):
     content.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
