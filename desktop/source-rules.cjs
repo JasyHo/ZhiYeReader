@@ -13,6 +13,31 @@ function replacementRegex(pattern) {
   return new RE2(pattern.replace(/\\([!<>=:"'\/！？，。；：、“”‘’（）《》【】])/gu,'$1'),'gu');
 }
 
+function replaceRuleText(text,regex,replacement) {
+  // RE2 reports code-point offsets. Native replacement uses UTF-16 offsets and
+  // advances past empty matches, which RE2's global replacement does not do.
+  let offsets;
+  if(/[\u{10000}-\u{10FFFF}]/u.test(text)) {
+    offsets=[0];
+    for(const character of text)offsets.push(offsets.at(-1)+character.length);
+  }
+  let point=0;
+  return RegExp.prototype[Symbol.replace].call({
+    flags:'gu',global:true,unicode:true,lastIndex:0,
+    exec(input) {
+      if(this.lastIndex>input.length)return null;
+      if(offsets)while(offsets[point]<this.lastIndex)point++;
+      regex.lastIndex=offsets?point:this.lastIndex;
+      const match=regex.exec(input);
+      if(!match)return null;
+      point=match.index;
+      if(offsets)match.index=offsets[point];
+      this.lastIndex=match.index+match[0].length;
+      return match;
+    }
+  },text,replacement);
+}
+
 function asText(value) {
   if (isNode(value)) return value.textContent ?? '';
   if (['string','number','boolean'].includes(typeof value)) return String(value);
@@ -87,7 +112,7 @@ function css(root,rule,mode) {
   let selector=rule.replace(/^(?:@css:\s*|@@\s*)/iu,'');
   let field='';
   const terminal=selector.match(/^(.*?)\s*@([a-zA-Z][\w:-]*)$/u);
-  if(terminal&&attr.test(terminal[2])) [,selector,field]=terminal;
+  if(terminal&&attr.test(terminal[2])&&(mode!=='rows'||/^(?:text|textNodes|ownText|html|all|href|src|content|value|data-[\w-]+)$/u.test(terminal[2]))) [,selector,field]=terminal;
   if(mode!=='rows'&&!field&&/^(?:text|textNodes|ownText|html|outerHtml|all|href|src|content|value|data-[\w-]+)$/u.test(selector)) {
     field=selector;selector='';
   }
@@ -177,7 +202,7 @@ function scriptValues(root,rule,mode,script) {
   const regex=pattern?replacementRegex(pattern):null;
   return values.map(value=>{
     const text=outputText(value,mode);
-    return regex?text.replace(regex,replacement):text;
+    return regex?replaceRuleText(text,regex,replacement):text;
   }).filter(text=>text.trim());
 }
 
@@ -187,6 +212,11 @@ function ruleValues(root,value,mode,script) {
   if(rule.length>16384)throw new Error('单条解析规则过长。');
   if(javascript.test(rule))return scriptValues(root,rule,mode,script);
   if(/\{\{[\s\S]*?\}\}/u.test(rule)) {
+    if(rule.includes('##')&&!rule.slice(0,rule.indexOf('##')).includes('{{')) {
+      const [selection,...replacement]=rule.split('##');
+      const expanded=templateValues(replacement.join('##'),root,script,mode);
+      return ruleValues(root,selection+'##'+expanded,mode,script);
+    }
     const expanded=templateValues(rule,root,script,mode);
     if(mode!=='rows')return [expanded];
     if(expanded.includes('{{'))throw new Error('解析规则中仍有未计算的变量。');
@@ -201,7 +231,7 @@ function ruleValues(root,value,mode,script) {
     if(!usable.length)continue;
     if(!pattern||mode==='rows')return usable;
     const regex=replacementRegex(pattern);
-    return usable.map(text=>text.replace(regex,replacement));
+    return usable.map(text=>replaceRuleText(text,regex,replacement));
   }
   return [];
 }
@@ -212,6 +242,18 @@ function rows(root,rule,script) {
 }
 
 function field(root,rule,mode='text',script) {
+  const assignment=String(rule??'').match(/@put:\{([^{}]+)\}$/u);
+  if(assignment) {
+    if(!script)throw new Error('书源变量需要解析上下文。');
+    for(const entry of assignment[1].split(',')) {
+      const separator=entry.indexOf(':');
+      if(separator<1)throw new Error('书源变量赋值格式无效。');
+      const key=entry.slice(0,separator).trim(),expression=entry.slice(separator+1).trim();
+      const value=field(root,expression,mode,script);
+      script.run('java.put('+JSON.stringify(key)+','+JSON.stringify(value)+')','');
+    }
+    rule=String(rule).slice(0,assignment.index);
+  }
   return ruleValues(root,rule,mode,script).join('\n').trim();
 }
 
@@ -219,7 +261,7 @@ function paragraphs(root,rule,replaceRule,script) {
   let content=field(root,rule,'content',script);
   if(replaceRule) {
     const [pattern,replacement='']=String(replaceRule).replace(/^##/u,'').split('##');
-    if(pattern)content=content.replace(replacementRegex(pattern),replacement);
+    if(pattern)content=replaceRuleText(content,replacementRegex(pattern),replacement);
   }
   return /<(?:[a-z][\w:-]*)(?:\s|\/?>)/i.test(content)?htmlParagraphs(content):
     content.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);

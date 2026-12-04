@@ -4,11 +4,19 @@ const { normalize } = require('./text.cjs');
 const { isSudu } = require('./sources.cjs');
 const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
+const { sameWork } = require('../shared/search.mjs');
 const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
 
-const defaults = Object.freeze({ font: 'song', size: 20, line: 1.85, gap: 0.8, indent: true, width: 740, theme: 'paper', backgroundImage: '', mode: 'scroll', script: 'original', scrollSpeed: 32, preloadCount: 2 });
+const defaults = Object.freeze({
+  font:'song', fontData:'', fontName:'',
+  size:20, line:1.85, gap:0.8, indent:true, width:740,
+  titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
+  letterSpacing:0, metadataVisible:true,
+  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
+  mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+});
 const themes = ['paper', 'white', 'green', 'night', 'custom'];
-const fonts = ['song', 'hei', 'kai', 'system'];
+const fonts = ['song', 'hei', 'kai', 'system', 'custom'];
 const backupTableVersions={chapter_reads:2,collections:3,collection_books:3};
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
@@ -31,11 +39,22 @@ function validStyle(value = {}) {
       /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/iu.test(value.backgroundImage)) result.backgroundImage = value.backgroundImage;
   if (result.theme === 'custom' && !result.backgroundImage) result.theme = 'paper';
   if (fonts.includes(value.font)) result.font = value.font;
+  if(typeof value.fontData==='string'&&value.fontData.length<=28*1024*1024&&/^data:font\/(?:ttf|otf|woff2?);base64,[a-z0-9+/]+=*$/iu.test(value.fontData)) {
+    const signature=Buffer.from(value.fontData.split(',')[1],'base64').subarray(0,4);
+    if(signature.equals(Buffer.from([0,1,0,0]))||['OTTO','wOFF','wOF2'].includes(signature.toString('ascii'))) {
+      result.fontData=value.fontData;
+      result.fontName=String(value.fontName??'自定义字体').slice(0,120);
+    }
+  }
+  if(result.font==='custom'&&!result.fontData)result.font='song';
+  if(['left','center','right'].includes(value.titleAlign))result.titleAlign=value.titleAlign;
+  if(['cover','contain','tile'].includes(value.backgroundFit))result.backgroundFit=value.backgroundFit;
+  if(typeof value.metadataVisible==='boolean')result.metadataVisible=value.metadataVisible;
   if (value.mode === 'page') result.mode = 'page';
   if (['simplified','traditional'].includes(value.script)) result.script = value.script;
   if (typeof value.indent === 'boolean') result.indent = value.indent;
   if (Number.isFinite(value.preloadCount)) result.preloadCount=Math.max(0,Math.min(3,Math.floor(value.preloadCount)));
-  for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120]]) {
+  for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120],['titleSize',18,64],['titleTop',0,160],['topSize',12,28],['letterSpacing',0,5],['backgroundOpacity',0,1]]) {
     if (Number.isFinite(value[key])) result[key] = Math.max(min, Math.min(max, value[key]));
   }
   return result;
@@ -162,8 +181,10 @@ class Library {
     if (typeof id!=='string'||!id) throw new Error('这本书已不存在。');
     const [book]=this.bookSummaries({id});
     if (!book) throw new Error('这本书已不存在。');
+    const source=this.getSetting('source-for-book:'+id,null);
     return {
       book,
+      sourceId:typeof source==='string'?source:source?.id??null,
       chapters: this.all('SELECT c.id,c.ordinal,c.title,c.url,c.state,c.error,c.word_count,c.updated_at,cr.read_at FROM chapters c LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id WHERE c.book_id=? ORDER BY c.ordinal,c.id', id),
       position: this.get('SELECT * FROM progress WHERE book_id=?', id) || null,
       editions: this.all('SELECT url,label FROM editions WHERE book_id=?', id)
@@ -203,11 +224,16 @@ class Library {
     });
   }
 
+  editionReference(bookId,url) {
+    if(!this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?',bookId,url))throw new Error('这个候选书源已不存在。');
+    return this.getSetting('edition-sources:'+bookId,{})[url]??null;
+  }
+
   editionPlan(bookId, catalog) {
-    const book = this.get('SELECT url FROM books WHERE id=?', bookId);
-    if (!book || !this.get('SELECT 1 FROM editions WHERE book_id=? AND url=?', bookId, catalog.url)) {
-      throw new Error('请先添加并验证备用书源。');
-    }
+    const book = this.get('SELECT origin,title,author,source,url FROM books WHERE id=?', bookId);
+    if(!book||book.source!=='web')throw new Error('这本书未关联网络书源。');
+    if(book.origin===catalog.key||book.url===catalog.url&&!catalog.sourceRequest)throw new Error('这已经是当前使用的书源。');
+    if(!sameWork(book,catalog))throw new Error('新书源的书名或作者与当前图书不符。');
     const old = this.all(`SELECT c.id,c.title,c.body IS NOT NULL AS cached,
       EXISTS(SELECT 1 FROM chapter_reads r WHERE r.chapter_id=c.id) AS read,
       EXISTS(SELECT 1 FROM marks m WHERE m.chapter_id=c.id) AS marked
@@ -269,6 +295,11 @@ class Library {
       if(!catalog.completeSuduCatalog)this.run('DELETE FROM settings WHERE key=?','sudu-catalog-complete:'+bookId);
       this.run('UPDATE books SET origin=?,url=?,updated=? WHERE id=?', catalog.key, catalog.url, Date.now(), bookId);
       const sourceKey='source-for-book:'+bookId;
+      const editionKey='edition-sources:'+bookId;
+      const references=this.getSetting(editionKey,{});
+      delete references[catalog.url];
+      references[book.url]=this.getSetting(sourceKey,null);
+      this.putSetting(editionKey,references);
       const source = catalog.sourceId && catalog.sourceRequest ? {id:catalog.sourceId,request:catalog.sourceRequest} :
         catalog.sourceId || catalog.sourceDefinition;
       if (source) this.putSetting(sourceKey,source);
@@ -283,7 +314,7 @@ class Library {
     return this.transaction(()=>{
       const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
       if(!deleted)return false;
-      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id);
+      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id,'edition-sources:'+id);
       this.putSetting('reading-tabs',this.workspaceTabs());
       return true;
     });

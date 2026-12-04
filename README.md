@@ -4,13 +4,13 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 
 ## 下载版本
 
-**[下载 1.6.1 正式版（Windows x64 ZIP）](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.6.1/ZhiYeReader-1.6.1-win32-x64.zip)** · [更新说明](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.1) · [SHA-256 校验文件](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.6.1/ZhiYeReader-1.6.1-win32-x64.zip.sha256)
+**[下载 1.6.2 正式版（Windows x64 ZIP）](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.6.2/ZhiYeReader-1.6.2-win32-x64.zip)** · [更新说明](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.2) · [SHA-256 校验文件](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.6.2/ZhiYeReader-1.6.2-win32-x64.zip.sha256)
 
-升级前请在设置中导出书库备份并退出旧版。将 ZIP 解压到新目录，再打开其中的 `ZhiYeReader.exe`。1.6.1 首次打开已有书库前也会创建自动备份。
+升级前请在设置中导出书库备份并退出旧版。将 ZIP 解压到新目录，再打开其中的 `ZhiYeReader.exe`。1.6.2 首次打开已有书库前也会创建自动备份。
 
-1.6.1 支持边搜边显示结果、按相关性排序和合并同书书源。可以先试读，再决定是否加入书架。阅读页可直接返回书架或查看详情，长目录支持快速定位，换源前可对照章节和续读位置。
+1.6.2 在详情页自动搜索可切换的书源，切换前可核对章节和续读位置，也可切回原书源。搜索预览可取消，书源管理支持一键停用近期不可用的书源。阅读时可上传字体，并调整标题位置、顶栏字号和背景图。
 
-历史版本仍可从 [1.4.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1)、[1.5.0 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1) 和[旧版程序归档](docs/releases/index.json)下载。
+历史版本仍可从 [1.6.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.1)、[1.6.1 本地试用包归档](https://github.com/JasyHo/ZhiYeReader/releases/tag/archive/v1.6.1-local-ed4a8c3)、[1.6.0 本地试用包归档](https://github.com/JasyHo/ZhiYeReader/releases/tag/archive/v1.6.0-local-bba46b6)、[1.5.0 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1)、[1.4.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1)和[旧版程序归档](docs/releases/index.json)下载。
 
 [推送、更新和回滚规范](docs/RELEASE_WORKFLOW.md) · [版本清单](docs/releases/index.json) · [更新记录](CHANGELOG.md) · [GitHub 配置与验收](docs/GITHUB_SETUP.md)
 
@@ -42,7 +42,7 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 - 书架支持搜索、排序、封面或列表视图、置顶和阅读状态。在「管理书单」创建分组，在作品页为一本书选择一个或多个书单。
 - 目录支持搜索、顺序切换、下载单章、整本和增量更新。发现页可浏览速读谷最近更新和完本列表。
 - 阅读器支持书内搜索、书签与笔记、逐屏翻页、全屏和 Windows 系统语音朗读。朗读需要本机可用的中文语音。
-- 可以添加、验证和切换同名作品的备用书源。换源时按唯一章节标题匹配，保留已经保存的正文和进度。
+- 在作品详情的「更换书源」搜索同书候选，也可手动添加。换源时按唯一章节标题匹配，保留已经保存的正文和进度。
 - 可以导出已离线章节为 TXT、EPUB。EPUB 导入、导出以文字正文为主。
 - 可开启连载自动检查，每 30 分钟检查一次。设置页提供存储统计和本地书库备份、恢复。
 - 数据默认保存在 Windows 用户应用数据目录。可从设置页打开。小说正文、设置和备份都保存在本机。
@@ -67,10 +67,10 @@ npm.cmd run test:desktop
 node tests/online-sources.cjs
 npm.cmd run package:win
 node tests/smoke-packaged.cjs
-node tests/upgrade.cjs
+node tests/upgrade.cjs --from=1.6.1
 ```
 
-1.6.1 沿用本机书库并支持旧版备份。桌面测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
+跨版本测试前，将上一正式版的程序 ZIP 校验后解压至 `release/1.6.1/`，目录中应包含 `ZhiYeReader-win32-x64/ZhiYeReader.exe`。桌面和升级测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
 
 ```powershell
 node --use-env-proxy tests/live-source.cjs

@@ -49,22 +49,52 @@ export function Dialog({title, close, children}: {title:string;close:()=>void;ch
   </dialog>;
 }
 
-type RangeField = { key: 'size'|'line'|'gap'|'width'|'scrollSpeed'; label:string; min:number; max:number; step:number; suffix:string };
+type RangeField = { key: 'size'|'line'|'gap'|'width'|'scrollSpeed'|'titleSize'|'titleTop'|'topSize'|'letterSpacing'|'backgroundOpacity'; label:string; min:number; max:number; step:number; suffix:string };
 const fields: RangeField[] = [
   {key:'size',label:'字号',min:14,max:36,step:1,suffix:' px'},
   {key:'line',label:'行距',min:1.3,max:2.7,step:0.05,suffix:' 倍'},
   {key:'gap',label:'段距',min:0,max:2,step:0.05,suffix:' em'},
   {key:'width',label:'正文宽度',min:420,max:1100,step:20,suffix:' px'},
+  {key:'titleSize',label:'章节标题字号',min:18,max:64,step:1,suffix:' px'},
+  {key:'titleTop',label:'章节标题距顶部',min:0,max:160,step:4,suffix:' px'},
+  {key:'topSize',label:'顶栏章节字号',min:12,max:28,step:1,suffix:' px'},
+  {key:'letterSpacing',label:'正文字间距',min:0,max:5,step:0.2,suffix:' px'},
   {key:'scrollSpeed',label:'自动滚动速度',min:12,max:120,step:1,suffix:' px/s'}
 ];
 export function StyleControls({value, change, reset}: {value:Style;change:(style:Style)=>void;reset:()=>void}) {
   const picker=useRef<HTMLInputElement>(null);
+  const fontPicker=useRef<HTMLInputElement>(null);
+  const fontUpload=useRef(0);
+  const [fontLoading,setFontLoading]=useState(false);
+  const [fontProblem,setFontProblem]=useState('');
   const current=useRef(value);
   current.current=value;
   const upload=useRef(0);
   const [loading,setLoading]=useState(false);
   const [problem,setProblem]=useState('');
-  useEffect(()=>()=>{++upload.current;},[]);
+  useEffect(()=>()=>{++upload.current;++fontUpload.current;},[]);
+  async function font(file?:File) {
+    if(!file)return;
+    const ticket=++fontUpload.current;
+    setFontProblem('');
+    if(!/\.(?:ttf|otf|woff2?)$/iu.test(file.name)||file.size>20*1024*1024) {
+      setFontProblem('请选择 20 MB 以内的 TTF、OTF、WOFF 或 WOFF2 字体。');return;
+    }
+    setFontLoading(true);
+    try {
+      const face=new FontFace('upload-check',await file.arrayBuffer());
+      await face.load();
+      const data=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+        reader.onerror=()=>reject(new Error('读取失败'));
+        reader.readAsDataURL(file);
+      });
+      const extension=file.name.split('.').pop()!.toLowerCase();
+      if(ticket===fontUpload.current)change({...current.current,font:'custom',fontData:'data:font/'+extension+';base64,'+data,fontName:file.name});
+    } catch {if(ticket===fontUpload.current)setFontProblem('无法加载这份字体，请换一个字体文件。');}
+    finally {if(ticket===fontUpload.current)setFontLoading(false);}
+  }
   async function background(file?:File) {
     if(!file)return;
     const ticket=++upload.current;
@@ -97,17 +127,36 @@ export function StyleControls({value, change, reset}: {value:Style;change:(style
         {value.backgroundImage&&<button type="button" className="plain" onClick={()=>change({...value,backgroundImage:'',theme:value.theme==='custom'?'paper':value.theme})}>移除图片</button>}
       </div>
       {value.backgroundImage&&<img className="background-preview" src={value.backgroundImage} alt="自定义阅读背景预览"/>}
+      {value.backgroundImage&&<>
+        <label className="field-group">背景图片显示<select value={value.backgroundFit} onChange={event=>change({...value,backgroundFit:event.target.value as Style['backgroundFit']})}>
+          <option value="cover">铺满裁切</option><option value="contain">完整显示</option><option value="tile">平铺</option>
+        </select></label>
+        <label className="field-group">背景遮罩<output>{Math.round(value.backgroundOpacity*100)}%</output>
+          <input type="range" aria-label="背景遮罩" min={0} max={1} step={0.05} value={value.backgroundOpacity} onChange={event=>change({...value,backgroundOpacity:Number(event.target.value)})}/>
+        </label>
+      </>}
       <small className="background-hint">支持 PNG、JPG、WebP、GIF，最大 5 MB。</small>
       {problem&&<small role="alert">{problem}</small>}
     </div>
     <label className="field-group">字体<select value={value.font} onChange={event=>change({...value,font:event.target.value as Style['font']})}>
       <option value="song">宋体</option><option value="hei">黑体</option><option value="kai">楷体</option><option value="system">系统字体</option>
+      {value.fontData&&<option value="custom">{value.fontName||'自定义字体'}</option>}
+    </select></label>
+    <input ref={fontPicker} type="file" hidden aria-label="自定义字体文件" accept=".ttf,.otf,.woff,.woff2" onChange={event=>{void font(event.target.files?.[0]);event.target.value='';}}/>
+    <div className="background-actions">
+      <button type="button" className="secondary" disabled={fontLoading} onClick={()=>fontPicker.current?.click()}>{fontLoading?'正在加载字体…':'上传字体'}</button>
+      {value.fontData&&<button type="button" className="plain" onClick={()=>{++fontUpload.current;setFontLoading(false);change({...value,font:'song',fontData:'',fontName:''});}}>移除字体</button>}
+    </div>
+    {fontProblem&&<small role="alert">{fontProblem}</small>}
+    <label className="field-group">章节标题对齐<select value={value.titleAlign} onChange={event=>change({...value,titleAlign:event.target.value as Style['titleAlign']})}>
+      <option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option>
     </select></label>
     {fields.map(({key,label,min,max,step,suffix})=><label className="field-group" key={key}>
       <span className="field-value">{label}<output>{value[key]}{suffix}</output></span>
       <input type="range" aria-label={label} min={min} max={max} step={step} value={value[key]} onChange={event=>change({...value,[key]:Number(event.target.value)})}/>
     </label>)}
     <label className="check"><input type="checkbox" checked={value.indent} onChange={event=>change({...value,indent:event.target.checked})}/>首行缩进</label>
+    <label className="check"><input type="checkbox" checked={value.metadataVisible} onChange={event=>change({...value,metadataVisible:event.target.checked})}/>显示章节信息</label>
     <label className="field-group">文字显示<select value={value.script} onChange={event=>change({...value,script:event.target.value as Style['script']})}>
       <option value="original">保留原文</option><option value="simplified">简体中文</option><option value="traditional">繁體中文</option>
     </select></label>

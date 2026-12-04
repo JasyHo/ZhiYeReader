@@ -13,7 +13,7 @@ import { api, defaultStyle,errorText,sourceLabel,type AutomaticBackup,type Book,
 type Page='shelf'|'discover'|'online'|'sources'|'downloads'|'settings';
 type Filter='all'|Book['state'];
 const navigation=[
-  {id:'shelf',label:'书架',icon:LibraryBig},
+  {id:'shelf',label:'书架',icon:BookOpen},
   {id:'discover',label:'发现',icon:Compass},
   {id:'online',label:'在线搜书',icon:Search},
   {id:'sources',label:'书源管理',icon:Radio},

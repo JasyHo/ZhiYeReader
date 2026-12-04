@@ -5,6 +5,35 @@ const {Library}=require('../desktop/store.cjs');
 const {SourceRegistry,DEFAULT_ID}=require('../desktop/book-sources.cjs');
 const {streamSource}=require('./search-stream-fixture.cjs');
 
+test('一键停用按近期故障判定，未测和未命中保持启用，修复后通过可重新启用',async t=>{
+  const db=new Library(':memory:');t.after(()=>db.close());
+  const registry=new SourceRegistry(db,async url=>({url,mime:'application/json',html:'{"books":[]}'}));
+  registry.toggle(DEFAULT_ID,false);
+  const names=['failed','empty','unknown','recovered','stale','network'];
+  const imported=registry.import(names.map(name=>streamSource('https://example.com',name))).items;
+  const ids=Object.fromEntries(imported.map(item=>[item.name,item.id]));
+  const now=Date.now();
+  const failed={when:now,ok:false,stages:[{stage:'目录',ok:false,detail:'没有解析到章节目录。'}]};
+  db.putSetting('source-tests',{
+    [ids.failed]:failed,
+    [ids.empty]:{...failed,stages:[{stage:'搜索',ok:false,detail:'没有匹配结果，请换一本该书源有收录的书。'}]},
+    [ids.recovered]:{when:now,ok:true,stages:[]},
+    [ids.stale]:{...failed,when:now-8*86400000}
+  });
+  db.putSetting('source-health:'+ids.network,{...updatedHealth(null,false,300),consecutiveFailures:3});
+  const result=registry.disableUnusable();
+  assert.equal(result.changed,2);
+  for(const name of ['empty','unknown','recovered','stale'])assert.equal(result.items.find(row=>row.id===ids[name]).enabled,true);
+  for(const name of ['failed','network'])assert.equal(result.items.find(row=>row.id===ids[name]).enabled,false);
+  const check=await registry.test(ids.empty,'未收录');
+  assert.equal(check.inconclusive,true);
+  assert.equal(registry.summary().find(row=>row.id===ids.empty).unusableReason,'');
+  assert.equal(registry.disableUnusable().changed,0);
+  db.putSetting('source-tests',{[ids.failed]:{when:Date.now(),ok:true,stages:[]}});
+  registry.toggle(ids.failed,true);
+  assert.equal(registry.summary().find(row=>row.id===ids.failed).unusableReason,'');
+});
+
 test('书源健康：成功率、平均耗时、连续失败恢复和过期记录',()=>{
   let health=updatedHealth(null,true,100,1000);
   health=updatedHealth(health,false,900,2000);

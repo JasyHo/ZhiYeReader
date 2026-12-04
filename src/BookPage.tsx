@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft, BookOpen, Circle, CircleCheck, Download, ExternalLink, Pencil, RefreshCw, Trash2} from 'lucide-react';
 import {Cover,Dialog,TocOrderSelect,formatSize} from './components';
 import {BookCollections} from './Collections';
+import {EditionSearch} from './EditionSearch';
 import {api,errorText,sourceLabel,type Chapter,type Collection,type Detail,type EditionComparison,type TocOrder} from './types';
 
 function ChapterComparisonList({title,chapters}:{title:string;chapters:string[]}) {
@@ -115,7 +116,7 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
       <button className="plain" disabled={!book.saved} onClick={()=>setExportDialog(true)}>导出</button>
       <button className="plain book-delete" disabled={busy} onClick={()=>{setError('');setConfirmDelete(true);}}><Trash2 size={15}/>删除书籍</button>
       {book.url&&<><button className="plain" onClick={()=>void perform(()=>api.openLink(book.url))}><ExternalLink size={15}/>打开原站</button>
-        <button className="plain" onClick={()=>setSourceOpen(true)}>备用书源</button><button className="plain" disabled={!book.saved} onClick={()=>setConfirm(true)}>清理缓存</button></>}
+        <button className="plain" onClick={()=>{setError('');setSourceOpen(true);}}>更换书源</button><button className="plain" disabled={!book.saved} onClick={()=>setConfirm(true)}>清理缓存</button></>}
     </div>
     {error&&<p className="error" role="alert">{error}</p>}
     <section className="catalog">
@@ -150,8 +151,8 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
         setEdit(false);
       },()=> '已保存书籍信息')}>保存</button></div>
     </Dialog>}
-    {sourceOpen&&<Dialog title={comparison?'换源对照':'备用书源'} close={()=>{if(!busy){setSourceOpen(false);setComparison(null);setError('');}}}>
-      {comparison?<div className="edition-comparison">
+    {sourceOpen&&<Dialog title={comparison?'换源对照':'更换书源'} close={()=>{if(!busy){setSourceOpen(false);setComparison(null);setError('');}}}>
+      {comparison&&<div className="edition-comparison">
         <p className="muted break" title={comparison.targetUrl}>备用来源 {new URL(comparison.targetUrl).host}</p>
         <dl className="edition-summary">
           <div><dt>匹配</dt><dd>{comparison.matched.length} 章</dd></div>
@@ -176,18 +177,21 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
             ()=>api.switchEdition(id,comparison.token),()=>{setComparison(null);return '已切换当前书源';}
           )}>确认切换</button>
         </div>
-      </div>:<>
-      <p className="muted">当前来源</p><p className="break">{book.url}</p>
-      {editions.map(edition=><div className="source-item" key={edition.url}><span className="break">{edition.label}<small>{edition.url}</small></span>
-        <button className="secondary" disabled={busy} onClick={()=>void perform(
-          async()=>setComparison(await api.previewEdition(id,edition.url))
-        )}>预览章节对照</button></div>)}
-      {busy&&<p className="muted" role="status">正在读取书源目录…</p>}
-      <form className="stack" onSubmit={event=>{event.preventDefault();void perform(()=>api.addEdition(id,source),()=>{setSource('');return '已添加备用书源';});}}>
-        <label className="stack">备用目录链接<input type="url" required value={source} onChange={event=>setSource(event.target.value)}/></label>
-        <button className="primary" disabled={busy||!source}>验证并添加</button>
-      </form>
-      </>}
+      </div>}
+      <div hidden={Boolean(comparison)}>
+        <p className="muted">当前来源</p><p className="break">{book.url}</p>
+        <EditionSearch detail={detail} busy={busy} select={candidate=>void perform(async()=>setComparison(await api.previewEdition(id,candidate)))}/>
+        {!!editions.length&&<h3>已保存的书源</h3>}
+        {editions.map(edition=><div className="source-item" key={edition.url}><span className="break">{edition.label}<small>{edition.url}</small></span>
+          <button className="secondary" disabled={busy} onClick={()=>void perform(
+            async()=>setComparison(await api.previewEdition(id,edition.url))
+          )}>预览章节对照</button></div>)}
+        {busy&&<p className="muted" role="status">正在读取书源目录…</p>}
+        <form className="stack" onSubmit={event=>{event.preventDefault();void perform(()=>api.addEdition(id,source),()=>{setSource('');return '已添加备用书源';});}}>
+          <label className="stack">备用目录链接<input type="url" required value={source} onChange={event=>setSource(event.target.value)}/></label>
+          <button className="primary" disabled={busy||!source}>验证并添加</button>
+        </form>
+      </div>
       {error&&<p className="error" role="alert">{error}</p>}
     </Dialog>}
     {confirm&&<Dialog title="清理离线正文" close={()=>setConfirm(false)}>

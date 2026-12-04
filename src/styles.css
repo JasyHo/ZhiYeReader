@@ -254,6 +254,9 @@ label { line-height: 1.45; }
 .more { margin-top: 13px; }
 .source-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 0; }
 .source-item small { display: block; }
+.edition-search { margin: 12px 0; }
+.edition-candidates { max-height: 240px; overflow: auto; padding: 0; margin: 0; list-style: none; }
+.edition-candidates button { flex-shrink: 0; }
 .edition-comparison { display:grid; gap:10px; }
 .edition-comparison p { margin:0; }
 .edition-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0; }
@@ -314,7 +317,7 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader.theme-night .primary:hover:not(:disabled) { background: #d0dbff; }
 .reader.theme-night input::placeholder { color: #c2cadd; }
 .reader-top,.reader-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: clamp(10px,3vw,34px); background: var(--read-bg); }
-.reader-top { --reader-nav-size:15px; border-bottom: 1px solid var(--read-border); }
+.reader-top { border-bottom: 1px solid var(--read-border); }
 .reader-bottom { border-top: 1px solid var(--read-border); }
 .reader-top nav { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
 .reader-top .icon[aria-pressed=true],.reader .icon:hover,.reader-action:hover:not(:disabled) { background: var(--read-control); }
@@ -326,13 +329,13 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .reader-title span { font-size:var(--reader-nav-size); color: var(--read-muted); }
 .reading-body { position: relative; min-width: 0; min-height: 0; }
 .reader-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; }
-.reader.theme-custom .reader-scroll { background-image: linear-gradient(#f2ead7b8,#f2ead7b8),var(--reading-background); background-size: cover; background-position: center; }
-.reader-article { width: min(calc(100% - 48px),var(--reading-width)); margin-inline: auto; padding: clamp(29px,6vh,61px) 0 24vh; font: var(--reading-size)/var(--reading-line) var(--reading-font); }
-.reader-article h1 { font-family: var(--reading-font); font-size: 1.62em; line-height: 1.38; margin-bottom: 0.4em; letter-spacing: 0; }
+.reader.theme-custom .reader-scroll { background-image: linear-gradient(var(--background-mask),var(--background-mask)),var(--reading-background); background-size: var(--background-size); background-repeat:var(--background-repeat); background-position: center; }
+.reader-article { width: min(calc(100% - 48px),var(--reading-width)); margin-inline: auto; padding: var(--chapter-title-top) 0 24vh; font: var(--reading-size)/var(--reading-line) var(--reading-font); }
+.reader-article h1 { font-family: var(--reading-font); font-size: var(--chapter-title-size); text-align:var(--chapter-title-align); line-height: 1.38; margin-bottom: 0.4em; letter-spacing: 0; }
 .chapter-metadata { display: flex; flex-wrap: wrap; gap: 7px 18px; margin-bottom: 2.5em; color: var(--read-muted); font: 12px/1.6 system-ui,"Microsoft YaHei",sans-serif; }
 .chapter-metadata span { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; min-width: 0; }
 .chapter-metadata svg { flex-shrink: 0; }
-.reader-article p { text-indent: var(--reading-indent); margin-bottom: var(--reading-gap); overflow-wrap: anywhere; line-break: strict; font-feature-settings: normal; }
+.reader-article p { letter-spacing:var(--reading-letter-spacing); text-indent: var(--reading-indent); margin-bottom: var(--reading-gap); overflow-wrap: anywhere; line-break: strict; font-feature-settings: normal; }
 .reader-highlight { color:inherit; background:#edcc5780; border-radius:2px; }
 .automatic-backup { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 0; border-bottom:1px solid var(--line); }
 .automatic-backup small { display:block; color:var(--muted); margin-top:4px; }
@@ -424,3 +427,5 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
   .reader-top .icon { padding: 5px; min-width: 27px; }
 }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { transition: none !important; scroll-behavior: auto !important; } }
+
+.chapter-metadata[hidden] { display:none; }

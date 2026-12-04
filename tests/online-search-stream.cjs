@@ -102,6 +102,50 @@ async function main() {
   await shown(page.getByRole('heading',{name:'我的书架',exact:true}));
   await wait(()=>fixture.state.aborted.some(item=>item.keyword==='等待中'),'leaving cancels search');
   for(const name of ['slow','fast','failed'])fixture.release(name);
+  await button('在线搜书').click();
+  fixture.state.hold.add('catalog-fast');
+  const term='潮声记';
+  for(const [name,author] of [['fast','川舟'],['slow','川舟'],['failed','同名作者']]) {
+    fixture.state.books.set(name+':'+term,[{title:term,author,url:'/book/'+name}]);
+    fixture.state.catalogs.set(name,{title:term,chapters:[{title:'第一章 渐进验收',url:'/read/'+name}]});
+  }
+  await search(term);
+  const paired=page.locator('.book-source-group').filter({hasText:term});
+  await paired.locator('summary').click();
+  const first=paired.getByRole('button').filter({hasText:'fast'});
+  await first.click();
+  await wait(()=>fixture.state.requests.some(item=>item.name==='catalog-fast'),'slow catalog requested');
+  await button('取消预览').click();
+  await wait(()=>fixture.state.aborted.some(item=>item.name==='catalog-fast'),'cancelled catalog request closed');
+  assert.equal(await preview.count(),0);
+  assert.equal(await first.isEnabled(),true);
+  fixture.release('catalog-fast');
+  await first.click();
+  await shown(preview.getByRole('heading',{name:'已识别 1 章'}));
+  await preview.getByRole('button',{name:'开始阅读',exact:true}).click();
+  await shown(page.getByRole('heading',{name:term,exact:true}));
+  console.log('PASS 慢目录可取消，连接已中断，搜索结果保留且可立即重新预览');
+
+  const details=page.locator('.book-page');
+  await details.getByRole('button',{name:'更换书源',exact:true}).click();
+  const sourceDialog=page.getByRole('dialog',{name:'更换书源'});
+  const candidates=sourceDialog.getByRole('region',{name:'在线候选书源'});
+  await shown(candidates.getByRole('button',{name:'预览章节对照'}));
+  await shown(candidates.getByText(/已完成 3 \/ 3/u));
+  const switchCandidate=candidates.getByRole('listitem').filter({hasText:'slow'});
+  assert.equal(await candidates.getByRole('listitem').count(),1);
+  assert.equal(await sourceDialog.getByRole('heading',{name:'已保存的书源'}).count(),0);
+  await page.screenshot({path:join(root,'test-results','source-switch-search.png')});
+  await switchCandidate.getByRole('button',{name:'预览章节对照'}).click();
+  const comparison=page.getByRole('dialog',{name:'换源对照'});
+  await comparison.getByRole('button',{name:'确认切换',exact:true}).click();
+  await shown(page.getByText('已切换当前书源',{exact:true}));
+  await shown(sourceDialog.getByText(origin+'/book/slow',{exact:true}));
+  const previous=sourceDialog.locator('.source-item').filter({hasText:origin+'/book/fast'});
+  await previous.getByRole('button',{name:'预览章节对照'}).click();
+  await comparison.getByRole('button',{name:'确认切换',exact:true}).click();
+  await shown(sourceDialog.getByText(origin+'/book/fast',{exact:true}));
+  console.log('PASS 自动搜同书候选，过滤当前来源和不同作者，直接确认换源，并可切回原来源');
   assert.deepEqual(errors,[]);
   console.log('PASS 等待中不误报无结果，离开页面取消查询，无页面报错');
 }

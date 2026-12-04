@@ -3,7 +3,7 @@ const methods = [
   'books','collections','saveCollection','deleteCollection','setBookCollections','workspaceTabs','saveWorkspaceTabs','setRead','discover','autoCheck','setAutoCheck','detail','setShelfMembership','deleteBook','sample','updateBook','bookCover','fillBookMetadata','choose','chooseFolder','importPicked','releaseBatch','importFile','previewFile','previewWeb','openPreview','commit',
   'chapter','preload','enqueue','jobs','jobAction','refresh','addEdition','previewEdition','switchEdition','clearDownloads',
   'progress','style','saveStyle','search','marks','addMark','deleteMark','readTime','copyText',
-  'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','deleteSources','restoreBuiltinSource','testSource','searchOnline','startOnlineSearch','cancelOnlineSearch','previewSource',
+  'sources','sourceDefinition','saveSources','importSources','importSourceLink','searchWeb','savePreviewSource','exportSources','sourceEnabled','setSourcesEnabled','disableUnusableSources','deleteSources','restoreBuiltinSource','testSource','searchOnline','startOnlineSearch','cancelOnlineSearch','previewSource','cancelSourcePreview',
   'backup','restore','automaticBackups','openAutomaticBackups','restoreAutomaticBackup','exportBook','openLink','fullscreen','dataLocation','openDataLocation','testStatus'
 ];
 const pendingWrites=new Set();

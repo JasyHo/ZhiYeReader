@@ -1,8 +1,8 @@
 import type { ReadingScript } from '../shared/chinese.mjs';
 
-export type SourceTest = {when:number;title:string;ok:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
+export type SourceTest = {when:number;title:string;ok:boolean;inconclusive?:boolean;stages:{stage:string;ok:boolean;detail:string}[]};
 export type SourceHealth={attempts:number;successes:number;consecutiveFailures:number;averageMs:number;lastAttempt:number;lastSuccess:number|null};
-export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;scripted:boolean;warning:string;checked:SourceTest|null;health:SourceHealth|null};
+export type SourceItem = {id:string;name:string;url:string;group:string;enabled:boolean;builtin:boolean;searchable:boolean;adapted:boolean;scripted:boolean;warning:string;unusableReason:string;checked:SourceTest|null;health:SourceHealth|null};
 export type SourceResult = {title:string;author:string;kind:string;lastChapter:string;description?:string;coverUrl?:string;url:string;request?:string;sourceId:string;sourceName:string};
 export type SearchSourceResult = {id:string;name:string;error:string;books:SourceResult[];state?:'queued'|'searching'|'done'|'failed'|'stopped';elapsedMs?:number;health?:SourceHealth};
 export type OnlineSearchUpdate = {requestId:string}&({type:'start';sources:SearchSourceResult[]}|{type:'source';result:SearchSourceResult}|{type:'done';cancelled:boolean});
@@ -12,14 +12,21 @@ export type SourceImport = {added:number;updated:number;skipped:number;limited:n
 export type Collection = {id:string;name:string;bookIds:string[]};
 export type PickedBatch = {kind:'batch';token:string;names:string[]};
 export type Theme = 'paper' | 'white' | 'green' | 'night' | 'custom';
-export type Font = 'song' | 'hei' | 'kai' | 'system';
-export type Style = { font: Font; size: number; line: number; gap: number; indent: boolean; width: number; theme: Theme; backgroundImage: string; mode: 'scroll' | 'page'; script: ReadingScript; scrollSpeed: number; preloadCount: number };
+export type Font = 'song' | 'hei' | 'kai' | 'system' | 'custom';
+export type Style = {
+  font:Font; fontData:string; fontName:string;
+  size:number; line:number; gap:number; indent:boolean; width:number;
+  titleSize:number; titleTop:number; titleAlign:'left'|'center'|'right'; topSize:number;
+  letterSpacing:number; metadataVisible:boolean;
+  theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number;
+  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; preloadCount:number;
+};
 export type Anchor = { paragraph: number; offset: number; percent: number };
 export type Position = Anchor & { chapter_id: string; updated: number };
 export type Book = { id: string; title: string; author: string; categories: string; description: string; shelved: number; has_cover: number; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
 export type TocOrder = 'asc' | 'desc';
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null; word_count: number | null; updated_at: string };
-export type Detail = { book: Book; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
+export type Detail = { book: Book; sourceId:string|null; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
 export type EditionComparison = {
   token:string;currentUrl:string;targetUrl:string;blocker:string;
   matched:{from:string;to:string}[];added:string[];unmatched:{title:string;reasons:string[]}[];
@@ -50,6 +57,7 @@ interface ReaderApi {
   exportSources(id?:string):Promise<string|null>;
   sourceEnabled(id:string,enabled:boolean):Promise<SourceItem[]>;
   setSourcesEnabled(ids:string[],enabled:boolean):Promise<SourceChange>;
+  disableUnusableSources():Promise<SourceChange>;
   deleteSources(ids:string[]):Promise<SourceChange>;
   restoreBuiltinSource():Promise<SourceItem[]>;
   testSource(id:string,key:string):Promise<SourceTest>;
@@ -57,7 +65,8 @@ interface ReaderApi {
   startOnlineSearch(requestId:string,keyword:string,page:number,id?:string,ids?:string[]):Promise<void>;
   cancelOnlineSearch(requestId:string):Promise<void>;
   onOnlineSearch(callback:(update:OnlineSearchUpdate)=>void):()=>void;
-  previewSource(result:SourceResult):Promise<Preview>;
+  previewSource(result:SourceResult,requestId?:string):Promise<Preview>;
+  cancelSourcePreview(requestId:string):Promise<void>;
   collections(): Promise<Collection[]>;
   saveCollection(id:string|null,name:string):Promise<Collection[]>;
   deleteCollection(id:string):Promise<Collection[]>;
@@ -81,7 +90,7 @@ interface ReaderApi {
   releaseBatch(token:string):Promise<void>;
   importFile(name:string,data:Uint8Array):Promise<SavedBook>;
   previewFile(name: string, data: Uint8Array): Promise<Preview>;
-  previewWeb(url: string): Promise<Preview>;
+  previewWeb(url: string,requestId?:string): Promise<Preview>;
   commit(token: string, start: number, end: number, title: string, author: string): Promise<SavedBook>;
   openPreview(token:string,title:string,author:string):Promise<SavedBook>;
   chapter(id: string, download: boolean): Promise<ReadChapter>;
@@ -91,7 +100,7 @@ interface ReaderApi {
   jobAction(action: JobAction, book?: string): Promise<Job[]>;
   refresh(book: string): Promise<number>;
   addEdition(book: string, url: string): Promise<Detail>;
-  previewEdition(book: string, url: string): Promise<EditionComparison>;
+  previewEdition(book: string, target: string|SourceResult): Promise<EditionComparison>;
   switchEdition(book: string, token: string): Promise<Detail>;
   clearDownloads(book: string): Promise<number>;
   progress(book: string, chapter: string, anchor: Anchor): Promise<void>;
@@ -117,6 +126,13 @@ interface ReaderApi {
 declare global { interface Window { readerApi: ReaderApi } }
 
 export const api = window.readerApi;
-export const defaultStyle: Style = { font:'song', size:20, line:1.85, gap:0.8, indent:true, width:740, theme:'paper', backgroundImage:'', mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2 };
+export const defaultStyle:Style = {
+  font:'song', fontData:'', fontName:'',
+  size:20, line:1.85, gap:0.8, indent:true, width:740,
+  titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
+  letterSpacing:0, metadataVisible:true,
+  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
+  mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+};
 export const sourceLabel = { sample:'示例短篇', txt:'本地 TXT', epub:'本地 EPUB', web:'网页书源' };
 export const errorText = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u,'');
