@@ -335,7 +335,7 @@ class Library {
     return this.transaction(()=>{
       const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
       if(!deleted)return false;
-      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id,'edition-sources:'+id);
+      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id,'edition-sources:'+id,'update-badge:'+id);
       this.putSetting('reading-tabs',this.workspaceTabs());
       return true;
     });

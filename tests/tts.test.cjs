@@ -163,7 +163,7 @@ test('自定义 HTTP / OpenAI 兼容 TTS：POST、模板、GET 与错误拦截',
       model: 'tts-1-hd', input: '第一段正文', voice: 'nova', speed: 1.25, response_format: 'mp3'
     });
 
-    await synthesizeCustom('包含"引号"的句子', validTtsSettings({
+    await synthesizeCustom('包含"引号"与 $100 $$ $& $\' 符号的句子', validTtsSettings({
       engine: 'custom',
       customFormat: 'generic-post',
       customUrl: `${base}/custom`,
@@ -171,7 +171,7 @@ test('自定义 HTTP / OpenAI 兼容 TTS：POST、模板、GET 与错误拦截',
       rate: 1.5,
       customBody: '{"content":{{text}},"speaker":"{{voice}}","speed":{{rate}}}'
     }));
-    assert.deepEqual(JSON.parse(received[1].body), { content: '包含"引号"的句子', speaker: 'v1', speed: 1.5 });
+    assert.deepEqual(JSON.parse(received[1].body), { content: '包含"引号"与 $100 $$ $& $\' 符号的句子', speaker: 'v1', speed: 1.5 });
 
     await synthesizeCustom('你好世界', validTtsSettings({
       engine: 'custom',

@@ -65,14 +65,17 @@ function DownloadsPage({books,report,changed}:{books:Book[];report:(message:stri
   const done=jobs.filter(job=>job.state==='done').length;
   const failed=jobs.filter(job=>job.state==='failed').length;
   const byBook=Array.from(jobs.reduce((map,job)=>{
-    const entry=map.get(job.book_id)??{bookId:job.book_id,title:job.book_title,active:0,paused:0,done:0,failed:0};
-    if(job.state==='queued'||job.state==='running')entry.active++;
+    const entry=map.get(job.book_id)??{bookId:job.book_id,title:job.book_title,active:0,queued:0,paused:0,done:0,failed:0};
+    if(job.state==='queued'||job.state==='running') {
+      entry.active++;
+      if(job.state==='queued')entry.queued++;
+    }
     else if(job.state==='paused')entry.paused++;
     else if(job.state==='done')entry.done++;
     else if(job.state==='failed')entry.failed++;
     map.set(job.book_id,entry);
     return map;
-  },new Map<string,{bookId:string;title:string;active:number;paused:number;done:number;failed:number}>()).values());
+  },new Map<string,{bookId:string;title:string;active:number;queued:number;paused:number;done:number;failed:number}>()).values());
   return <section className="content">
     <div className="page-heading"><h1>下载与更新</h1><p>查看离线任务和网络小说的新章节。</p></div>
     <div className="download-counters"><div><b>{active}</b>进行中</div><div><b>{done}</b>已保存</div><div><b>{failed}</b>失败</div></div>
@@ -85,7 +88,7 @@ function DownloadsPage({books,report,changed}:{books:Book[];report:(message:stri
     {!!byBook.length&&<div className="download-book-groups" aria-label="按作品管理下载">{byBook.map(group=><div key={group.bookId} className="download-book-row">
       <div><b>{group.title}</b><small>进行中 {group.active} · 已保存 {group.done} · 失败 {group.failed}{group.paused?' · 暂停 '+group.paused:''}</small></div>
       <div className="actions">
-        {group.active>0&&<button type="button" className="secondary" onClick={()=>void action('pause',group.bookId)}>暂停本书</button>}
+        {group.queued>0&&<button type="button" className="secondary" onClick={()=>void action('pause',group.bookId)}>暂停本书</button>}
         {group.paused>0&&<button type="button" className="secondary" onClick={()=>void action('resume',group.bookId)}>继续本书</button>}
         {group.failed>0&&<button type="button" className="secondary" onClick={()=>void action('retry',group.bookId)}>重试本书失败</button>}
       </div>

@@ -270,11 +270,15 @@ async function synthesizeCustom(text, settings, options = {}) {
     }
     if (settings.customFormat === 'generic-post') {
       const template = settings.customBody || DEFAULT_CUSTOM_BODY;
+      const encodedText = JSON.stringify(text);
+      const safeVoice = String(settings.customVoice || '').replace(/["\\]/gu, '');
+      const safeRate = String(settings.rate || 1);
+      const safeModel = String(settings.customModel || '').replace(/["\\]/gu, '');
       init.body = template
-        .replace(/\{\{text\}\}/gu, JSON.stringify(text))
-        .replace(/\{\{voice\}\}/gu, String(settings.customVoice || '').replace(/["\\]/gu, ''))
-        .replace(/\{\{rate\}\}/gu, String(settings.rate || 1))
-        .replace(/\{\{model\}\}/gu, String(settings.customModel || '').replace(/["\\]/gu, ''));
+        .replace(/\{\{text\}\}/gu, () => encodedText)
+        .replace(/\{\{voice\}\}/gu, () => safeVoice)
+        .replace(/\{\{rate\}\}/gu, () => safeRate)
+        .replace(/\{\{model\}\}/gu, () => safeModel);
     } else {
       init.body = JSON.stringify({
         model: settings.customModel || 'tts-1',

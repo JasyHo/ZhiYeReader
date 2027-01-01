@@ -206,6 +206,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       setTtsPaused(false);
       setTtsParagraph(null);
       setTtsNote('');
+      setSleepOption('off');
+      setSleepEndsAt(null);
+      setSleepRemaining(0);
     }
   },[]);
 
@@ -493,7 +496,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   },[ttsActive,ttsPaused,ttsSettings.preventSleep]);
 
   const ttsPrefetchKey=(chapterId:string,paragraph:number,chunk:number,s:TtsSettings)=>
-    `${chapterId}:${paragraph}:${chunk}:${s.engine}:${s.edgeVoice}:${s.rate}:${s.pronunciationRules}:${s.customUrl}:${s.customFormat}:${s.customModel}:${s.customVoice}`;
+    `${chapterId}:${paragraph}:${chunk}:${s.engine}:${s.edgeVoice}:${s.rate}:${s.pronunciationRules}:${s.customUrl}:${s.customFormat}:${s.customModel}:${s.customVoice}:${s.customBody}:${s.customHeaders}:${s.customApiKey}`;
 
   const shortEngineLabel=(s:TtsSettings,fallback=false)=>{
     if(fallback)return '系统语音（已自动回退）';
@@ -738,25 +741,30 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     ttsSettingsRef.current=next;
     void api.saveTtsSettings(next).catch(error=>report(errorText(error)));
     if(ttsAudio.current)ttsAudio.current.volume=next.volume;
-    const synthChanged=prev.engine!==next.engine||prev.edgeVoice!==next.edgeVoice||prev.systemVoice!==next.systemVoice||
-      prev.rate!==next.rate||prev.pronunciationRules!==next.pronunciationRules||prev.customUrl!==next.customUrl||
-      prev.customFormat!==next.customFormat||prev.customModel!==next.customModel||prev.customVoice!==next.customVoice;
-    if(synthChanged) {
+    const discreteChanged=prev.engine!==next.engine||prev.edgeVoice!==next.edgeVoice||prev.systemVoice!==next.systemVoice||
+      prev.rate!==next.rate||prev.customFormat!==next.customFormat;
+    const textChanged=prev.pronunciationRules!==next.pronunciationRules||prev.customUrl!==next.customUrl||
+      prev.customModel!==next.customModel||prev.customVoice!==next.customVoice||prev.customBody!==next.customBody||
+      prev.customHeaders!==next.customHeaders||prev.customApiKey!==next.customApiKey;
+    if(discreteChanged||textChanged) {
       ttsPrefetch.current=null;
-      if(ttsActive&&!ttsPaused&&ttsParagraph!==null) {
-        if(next.engine==='custom'&&!next.customUrl.trim()) {
-          stopTtsPlayback(true);
-          setTtsPaused(true);
-          setTtsNote('请先填写自定义 TTS 地址');
-        } else {
-          startListening(ttsParagraph);
-        }
+    }
+    if(discreteChanged&&ttsActive&&!ttsPaused&&ttsParagraph!==null) {
+      if(next.engine==='custom'&&!next.customUrl.trim()) {
+        stopTtsPlayback(true);
+        setTtsPaused(true);
+        setTtsNote('请先填写自定义 TTS 地址');
+      } else {
+        startListening(ttsParagraph);
       }
     }
-  },[report,ttsActive,ttsPaused,ttsParagraph,startListening]);
+  },[report,ttsActive,ttsPaused,ttsParagraph,startListening,stopTtsPlayback]);
 
   const testTtsVoice=useCallback(async(settings:TtsSettings)=>{
     const sampleText='纸页阅读器听书功能，当前语音测试正常。';
+    if(ttsActiveRef.current&&!ttsPaused) {
+      togglePauseTts();
+    }
     if(ttsTestAudio.current) {
       ttsTestAudio.current.audio.pause();
       URL.revokeObjectURL(ttsTestAudio.current.url);
@@ -790,7 +798,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       }
     };
     await audio.play();
-  },[]);
+  },[ttsPaused,togglePauseTts]);
 
   useEffect(()=>{
     const handler=(event:KeyboardEvent)=>{
@@ -949,18 +957,32 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
           </div>
         </article>}
       </div>
-      {ttsActive&&<AudiobookBar
-        paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
-        note={ttsNote} rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
-        settingsOpen={panel==='tts'}
-        onTogglePause={togglePauseTts}
-        onPrev={()=>{if(ttsParagraph!==null&&ttsParagraph>0)startListening(ttsParagraph-1);}}
-        onNext={()=>{if(ttsParagraph!==null&&shown&&ttsParagraph+1<shown.length)startListening(ttsParagraph+1);}}
-        onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
-        onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
-        onToggleSettings={()=>togglePanel('tts')}
-        onStop={()=>stopTtsPlayback(false)}
-      />}
+      {ttsActive&&(()=>{
+        const rules=parsePronunciationRules(ttsSettings.pronunciationRules);
+        let prevPlayable:number|null=null;
+        let nextPlayable:number|null=null;
+        if(ttsParagraph!==null&&shown) {
+          for(let i=ttsParagraph-1;i>=0;i--) {
+            if(cleanTextForSpeech(shown[i],rules)) {prevPlayable=i;break;}
+          }
+          for(let i=ttsParagraph+1;i<shown.length;i++) {
+            if(cleanTextForSpeech(shown[i],rules)) {nextPlayable=i;break;}
+          }
+        }
+        return <AudiobookBar
+          paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
+          canPrev={prevPlayable!==null} canNext={nextPlayable!==null}
+          note={ttsNote} rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
+          settingsOpen={panel==='tts'}
+          onTogglePause={togglePauseTts}
+          onPrev={()=>{if(prevPlayable!==null)startListening(prevPlayable);}}
+          onNext={()=>{if(nextPlayable!==null)startListening(nextPlayable);}}
+          onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
+          onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
+          onToggleSettings={()=>togglePanel('tts')}
+          onStop={()=>stopTtsPlayback(false)}
+        />;
+      })()}
       {panel&&<aside className={'reader-panel panel-'+panel} aria-label={panel==='style'?'阅读设置面板':panel==='toc'?'目录面板':panel==='find'?'搜索面板':panel==='tts'?'听书设置面板':'书签面板'}>
         <div className="panel-head"><h2>{panel==='style'?'阅读设置':panel==='toc'?'章节目录':panel==='find'?'书内搜索':panel==='tts'?'听书设置':'书签和笔记'}</h2><button className="icon" aria-label="关闭侧栏" onClick={()=>setPanel(null)}><X size={18}/></button></div>
         {panel==='tts'&&<TtsSettingsPanel value={ttsSettings} voices={ttsVoices} sleepOption={sleepOption} sleepRemaining={sleepRemaining} onChange={updateTtsSettings} onChangeSleep={updateSleepOption} onTest={testTtsVoice}/>}

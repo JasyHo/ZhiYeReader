@@ -58,6 +58,8 @@ type BarProps = {
   loading: boolean;
   paragraph: number | null;
   totalParagraphs: number;
+  canPrev?: boolean;
+  canNext?: boolean;
   note: string;
   rate: number;
   sleepOption: SleepOption;
@@ -73,10 +75,12 @@ type BarProps = {
 };
 
 export function AudiobookBar({
-  paused, loading, paragraph, totalParagraphs, note, rate,
+  paused, loading, paragraph, totalParagraphs, canPrev, canNext, note, rate,
   sleepOption, sleepRemaining, settingsOpen,
   onTogglePause, onPrev, onNext, onChangeRate, onCycleSleep, onToggleSettings, onStop
 }: BarProps) {
+  const prevEnabled = canPrev ?? (paragraph !== null && paragraph > 0);
+  const nextEnabled = canNext ?? (paragraph !== null && paragraph + 1 < totalParagraphs);
   const nextSpeed = () => {
     const idx = SPEED_STEPS.findIndex(v => v > rate + 0.01);
     onChangeRate(SPEED_STEPS[idx >= 0 ? idx : 0]);
@@ -89,11 +93,11 @@ export function AudiobookBar({
 
   return <div className="audiobook-bar" role="region" aria-label="听书控制栏">
     <div className="audiobook-controls">
-      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={paragraph === null || paragraph <= 0} onClick={onPrev}><SkipBack size={17}/></button>
+      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={17}/></button>
       <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
         {paused ? <Play size={16}/> : <Pause size={16}/>}
       </button>
-      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={paragraph === null || paragraph + 1 >= totalParagraphs} onClick={onNext}><SkipForward size={17}/></button>
+      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={17}/></button>
     </div>
     <div className="audiobook-status">
       <strong role="status">{loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}</strong>

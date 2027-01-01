@@ -548,4 +548,20 @@ test('追更角标：刷新新增章节累计计数、记录首新章并在阅�
   database.saveProgress(id, afterRefresh.chapters[2].id, { paragraph: 0, offset: 0, percent: 10 });
   assert.equal(database.detail(id).book.new_chapters, 0);
   assert.equal(database.detail(id).book.first_new_chapter_id, null);
+
+  // 再次刷新生成追更角标后删书，不应残留孤儿 update-badge 设置项
+  database.refresh(id, {
+    key: url, title: '追更测试', author: '作者', categories: '', description: '',
+    source: 'web', url,
+    chapters: [
+      { key: url + '1', title: '第一章', url: url + '1' },
+      { key: url + '2', title: '第二章', url: url + '2' },
+      { key: url + '3', title: '第三章', url: url + '3' },
+      { key: url + '4', title: '第四章', url: url + '4' },
+      { key: url + '5', title: '第五章', url: url + '5', paragraphs: ['新章五'] }
+    ]
+  });
+  assert.equal(database.detail(id).book.new_chapters, 1);
+  database.deleteBook(id);
+  assert.equal(database.getSetting('update-badge:' + id, null), null);
 });
