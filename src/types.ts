@@ -18,8 +18,8 @@ export type Style = {
   size:number; line:number; gap:number; indent:boolean; width:number;
   titleSize:number; titleTop:number; titleAlign:'left'|'center'|'right'; topSize:number;
   letterSpacing:number; metadataVisible:boolean;
-  theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number;
-  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; autoScrollNextChapter:boolean; preloadCount:number;
+  theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number; backgroundTone:'light'|'dark';
+  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; autoScrollNextChapter:boolean; preloadCount:number; cleanupRules:string;
 };
 export type TtsEngine = 'edge' | 'system' | 'custom';
 export type TtsCustomFormat = 'openai' | 'generic-post' | 'generic-get';
@@ -31,6 +31,7 @@ export type TtsSettings = {
   rate: number;
   volume: number;
   autoNextChapter: boolean;
+  speakChapterTitle: boolean;
   autoFallback: boolean;
   preventSleep: boolean;
   pronunciationRules: string;
@@ -159,8 +160,8 @@ export const defaultStyle:Style = {
   size:20, line:1.85, gap:0.8, indent:true, width:740,
   titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
   letterSpacing:0, metadataVisible:true,
-  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
-  mode:'scroll', script:'original', scrollSpeed:32, autoScrollNextChapter:false, preloadCount:2
+  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72, backgroundTone:'light',
+  mode:'scroll', script:'original', scrollSpeed:32, autoScrollNextChapter:false, preloadCount:2, cleanupRules:''
 };
 export const defaultTtsSettings: TtsSettings = {
   engine: 'edge',
@@ -169,6 +170,7 @@ export const defaultTtsSettings: TtsSettings = {
   rate: 1,
   volume: 1,
   autoNextChapter: true,
+  speakChapterTitle: true,
   autoFallback: true,
   preventSleep: true,
   pronunciationRules: '',

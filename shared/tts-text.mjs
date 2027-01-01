@@ -21,6 +21,29 @@ export function parsePronunciationRules(raw) {
   return rules;
 }
 
+export function parseCleanupRules(raw) {
+  const rules = [];
+  for (const line of String(raw || '').split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const from = trimmed.slice(0, eq).trim();
+    const to = trimmed.slice(eq + 1).trim();
+    if (from && from !== to) rules.push({ from, to });
+  }
+  return rules;
+}
+
+export function applyCleanupRules(text, rules = []) {
+  let result = String(text || '');
+  if (!result || !rules.length) return result;
+  for (const rule of rules) {
+    if (rule.from) result = result.split(rule.from).join(rule.to);
+  }
+  return result;
+}
+
 export function cleanTextForSpeech(text, rules = []) {
   let result = String(text || '').replace(/\s+/gu, ' ').trim();
   if (!result || !SPEAKABLE_RE.test(result)) return '';

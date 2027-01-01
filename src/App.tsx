@@ -1,8 +1,8 @@
 import { useEffect,useState,type MouseEvent } from 'react';
-import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Play, Plus, Radio, RefreshCw, Search, Settings2, Sun, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Pause, Play, Plus, Radio, RefreshCw, Search, Settings2, Square, Sun, Volume2, X } from 'lucide-react';
 import { BookPage } from './BookPage';
 import { ImportDialog } from './ImportDialog';
-import { Reader } from './Reader';
+import { Reader, type BackgroundTts } from './Reader';
 import { OnlineSearch } from './OnlineSearch';
 import { SourceManager } from './SourceManager';
 import { ReadingTabs } from './ReadingTabs';
@@ -263,6 +263,8 @@ export function App() {
     localStorage.setItem('toc-order',order);
   }
   const [reading,setReading]=useState<{bookId:string;chapterId?:string}|null>(null);
+  const [bgReading,setBgReading]=useState<{bookId:string;chapterId?:string}|null>(null);
+  const [bgTts,setBgTts]=useState<BackgroundTts|null>(null);
   const [tabIds,setTabIds]=useState<string[]>([]);
   const [collections,setCollections]=useState<Collection[]>([]);
   const [collectionId,setCollectionId]=useState('');
@@ -295,13 +297,49 @@ export function App() {
     if(tabsLoaded) void api.saveWorkspaceTabs(tabIds).catch(error=>report(errorText(error)));
   },[tabIds,tabsLoaded,report]);
 
+  useEffect(()=>{
+    if(!reading&&bgReading&&!bgTts) {
+      setBgReading(null);
+    }
+  },[reading,bgReading,bgTts]);
+
   function openReading(bookId:string,chapterId?:string) {
     setTabIds(ids=>ids.includes(bookId)?ids:[...ids,bookId]);
+    if(bgReading&&bgReading.bookId===bookId) {
+      setBgReading(null);
+      setReading({bookId,chapterId});
+      return;
+    }
+    if(bgReading&&bgReading.bookId!==bookId) {
+      setBgReading(null);
+      setBgTts(null);
+    }
     setReading({bookId,chapterId});
+  }
+  function leaveReading(target:'shelf'|'detail') {
+    const current=reading;
+    if(!current)return;
+    if(bgTts&&bgTts.bookId===current.bookId) {
+      setBgReading(current);
+    } else {
+      setBgReading(null);
+    }
+    setReading(null);
+    if(target==='detail') {
+      setDetail(current.bookId);
+      reload();
+    } else {
+      navigate('shelf');
+    }
   }
   function closeTab(id:string) {
     const index=tabIds.indexOf(id);
     setTabIds(ids=>ids.filter(item=>item!==id));
+    if(bgReading?.bookId===id) {
+      bgTts?.stop();
+      setBgReading(null);
+      setBgTts(null);
+    }
     if(reading?.bookId!==id) return;
     const next=tabIds[index+1]??tabIds[index-1];
     if(next) setReading({bookId:next});
@@ -371,16 +409,17 @@ export function App() {
 
   const opened=tabIds.map(id=>({id,title:knownBooks.find(book=>book.id===id)?.title??'正在打开的图书'}));
 
-  if (reading) return <>
-    <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
-      setUiTheme={setUiTheme}
-      tabs={opened} selectTab={openReading} closeTab={closeTab}
-      exit={()=>{setReading(null);navigate('shelf');}}
-      showDetail={()=>{setDetail(reading.bookId);setReading(null);reload();}}/>
-    {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
-  </>;
+  const activeReader=reading??bgReading;
+  const readerInBackground=Boolean(!reading&&bgReading);
 
-  return <div className="workspace">
+  return <>
+    {activeReader&&<Reader key={activeReader.bookId} bookId={activeReader.bookId} startId={activeReader.chapterId}
+      report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
+      setUiTheme={setUiTheme} background={readerInBackground} onTtsStatus={setBgTts}
+      tabs={opened} selectTab={openReading} closeTab={closeTab}
+      exit={()=>leaveReading('shelf')}
+      showDetail={()=>leaveReading('detail')}/>}
+    {!reading&&<div className="workspace">
     <aside className="app-sidebar">
       <div className="brand"><span><BookOpen size={23}/></span><div>纸页<small>桌面阅读器</small></div></div>
       <button className="primary import-button" onClick={()=>setImportUrl('')}><Plus size={19}/>导入图书</button>
@@ -473,6 +512,19 @@ export function App() {
     {shelfMenu&&<ContextMenu x={shelfMenu.x} y={shelfMenu.y} actions={shelfMenuActions} close={()=>setShelfMenu(null)}/>}
     {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done} opened={openedPreview}
       batchDone={()=>{setPage('shelf');setDetail(null);setCollectionId('');setFilter('all');setQuery('');reload();}}/>}
+    {bgTts&&bgReading&&<div className="mini-audiobook-bar" role="region" aria-label="后台听书播放条">
+      <Volume2 size={17} className="mini-audiobook-icon"/>
+      <button type="button" className="mini-audiobook-info" title="回到阅读页" onClick={()=>openReading(bgTts.bookId)}>
+        <b>{bgTts.bookTitle}</b>
+        <small>{bgTts.loading?'正在合成语音…':bgTts.paused?'已暂停':'正在听书'}{bgTts.chapterTitle?' · '+bgTts.chapterTitle:''}</small>
+      </button>
+      <div className="actions">
+        <button type="button" className="primary audiobook-play" aria-label={bgTts.paused?'继续听书':'暂停听书'} onClick={bgTts.togglePause}>{bgTts.paused?<Play size={15}/>:<Pause size={15}/>}</button>
+        <button type="button" className="secondary" onClick={()=>openReading(bgTts.bookId)}>回到阅读</button>
+        <button type="button" className="icon" aria-label="结束后台听书" title="停止并关闭听书" onClick={()=>{bgTts.stop();setBgReading(null);setBgTts(null);}}><Square size={14}/></button>
+      </div>
+    </div>}
+    </div>}
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
-  </div>;
+  </>;
 }

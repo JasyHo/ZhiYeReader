@@ -131,6 +131,9 @@ export function StyleControls({value, change, reset}: {value:Style;change:(style
         <label className="field-group">背景图片显示<select value={value.backgroundFit} onChange={event=>change({...value,backgroundFit:event.target.value as Style['backgroundFit']})}>
           <option value="cover">铺满裁切</option><option value="contain">完整显示</option><option value="tile">平铺</option>
         </select></label>
+        <label className="field-group">背景文字色调<select aria-label="背景文字色调" value={value.backgroundTone} onChange={event=>change({...value,backgroundTone:event.target.value as Style['backgroundTone']})}>
+          <option value="light">浅色遮罩（深色文字）</option><option value="dark">深色遮罩（浅色文字）</option>
+        </select></label>
         <label className="field-group">背景遮罩<output>{Math.round(value.backgroundOpacity*100)}%</output>
           <input type="range" aria-label="背景遮罩" min={0} max={1} step={0.05} value={value.backgroundOpacity} onChange={event=>change({...value,backgroundOpacity:Number(event.target.value)})}/>
         </label>
@@ -167,6 +170,14 @@ export function StyleControls({value, change, reset}: {value:Style;change:(style
     <label className="field-group">章节预加载<select value={value.preloadCount} onChange={event=>change({...value,preloadCount:Number(event.target.value)})}>
       <option value={0}>关闭</option><option value={1}>后续 1 章</option><option value={2}>后续 2 章</option><option value={3}>后续 3 章</option>
     </select><small className="background-hint">仅网络小说生效，正在下载的章节会继续完成。</small></label>
+    <details className="style-fold">
+      <summary>正文净化替换规则</summary>
+      <label className="field-group">
+        <textarea rows={3} aria-label="正文净化替换规则" placeholder={'每行一条：原词=替换词（留空即删除）\n例如：请记住本站域名='}
+          value={value.cleanupRules} onChange={event=>change({...value,cleanupRules:event.target.value})}/>
+        <small className="background-hint">仅影响显示与朗读，不改动书库原文，可随时清除。</small>
+      </label>
+    </details>
     <button className="secondary" type="button" onClick={reset}>恢复默认样式</button>
   </div>;
 }

@@ -1,16 +1,27 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type MouseEvent,type ReactNode,type WheelEvent } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Eye, EyeOff, Feather, FileText, Info, List, LocateFixed, Maximize, Moon, Pause, Search, Settings2, Sun, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Copy, Eye, EyeOff, Feather, FileText, Info, List, LocateFixed, Maximize, Moon, Pause, Search, Settings2, Sun, Volume2, X } from 'lucide-react';
 import { AudiobookBar, nextSleepOption, TtsSettingsPanel, type SleepOption } from './AudiobookBar';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import {ContextMenu,type MenuAction} from './ContextMenu';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
 import {findOccurrences} from '../shared/find-text.mjs';
-import { cleanTextForSpeech, parsePronunciationRules, splitSpeechChunks } from '../shared/tts-text.mjs';
+import { applyCleanupRules, cleanTextForSpeech, parseCleanupRules, parsePronunciationRules, splitSpeechChunks } from '../shared/tts-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
 import { api, defaultStyle, defaultTtsSettings, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type Theme, type TocOrder, type TtsAudio, type TtsSettings, type TtsVoice } from './types';
 
-type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;setUiTheme:(theme:'light'|'dark')=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; showDetail:()=>void; report:(message:string)=>void};
+export type BackgroundTts = {
+  bookId: string;
+  bookTitle: string;
+  chapterTitle: string;
+  paused: boolean;
+  loading: boolean;
+  note: string;
+  togglePause: () => void;
+  stop: () => void;
+};
+
+type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;setUiTheme:(theme:'light'|'dark')=>void;background?:boolean;onTtsStatus?:(status:BackgroundTts|null)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; showDetail:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
 const tocRowHeight=36;
 const tocOverscan=8;
@@ -29,7 +40,7 @@ function formatChapterTime(raw: string) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,report,tocOrder,changeTocOrder,setUiTheme}:Props) {
+export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,report,tocOrder,changeTocOrder,setUiTheme,background=false,onTtsStatus}:Props) {
   const [detail,setDetail]=useState<Detail>();
   const [chapter,setChapter]=useState<ReadChapter>();
   const [active,setActive]=useState('');
@@ -59,6 +70,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [note,setNote]=useState('');
   const [markQuote,setMarkQuote]=useState('');
   const [context,setContext]=useState<{x:number;y:number;paragraph?:number;quote?:string;chapter?:Chapter}|null>(null);
+  const [selectionMenu,setSelectionMenu]=useState<{x:number;y:number;paragraph:number;quote:string}|null>(null);
   const [ttsSettings,setTtsSettings]=useState<TtsSettings>(defaultTtsSettings);
   const [ttsVoices,setTtsVoices]=useState<TtsVoice[]>([]);
   const [ttsActive,setTtsActive]=useState(false);
@@ -119,9 +131,24 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const tocStart=virtualToc?Math.max(0,Math.min(tocRows.length-1,Math.floor(tocScroll/tocRowHeight)-tocOverscan)):0;
   const tocEnd=virtualToc?Math.min(tocRows.length,tocStart+Math.ceil(tocHeight/tocRowHeight)+2*tocOverscan+1):tocRows.length;
   const original=chapter?.paragraphs;
-  const shown=useMemo(()=>original?.map(line=>displayChinese(line,style.script)),[original,style.script]);
+  const cleanupRules=useMemo(()=>parseCleanupRules(style.cleanupRules),[style.cleanupRules]);
+  const shown=useMemo(()=>original?.map(line=>{
+    const converted=displayChinese(line,style.script);
+    return cleanupRules.length?applyCleanupRules(converted,cleanupRules):converted;
+  }),[original,style.script,cleanupRules]);
   const shownRef=useRef(shown);
   shownRef.current=shown;
+  const chapterMarks=useMemo(()=>{
+    if(!chapter?.id||!marks.length)return new Map<number,Mark[]>();
+    const map=new Map<number,Mark[]>();
+    for(const item of marks) {
+      if(item.chapter_id!==chapter.id||!item.quote)continue;
+      const list=map.get(item.paragraph)??[];
+      list.push(item);
+      map.set(item.paragraph,list);
+    }
+    return map;
+  },[chapter?.id,marks]);
   const paragraphHits=useMemo(()=>{let id=0;return shown?.map(line=>findOccurrences(line,highlightTerm).map(hit=>({...hit,id:id++})))??[];},[shown,highlightTerm]);
   const occurrences=useMemo(()=>paragraphHits.flatMap((hits,paragraph)=>hits.map(hit=>({...hit,paragraph}))),[paragraphHits]);
   useLayoutEffect(()=>{
@@ -277,13 +304,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     }
   },[persist,saveReadingTime,stopTtsPlayback]);
 
+  const initialStartId=useRef(startId);
   useEffect(()=>{
     let live=true;
-    void Promise.all([api.detail(bookId),api.style(bookId),api.ttsSettings(),api.ttsVoices()]).then(([data,prefs,tts,voices])=>{
+    void Promise.all([api.detail(bookId),api.style(bookId),api.ttsSettings(),api.ttsVoices(),api.marks(bookId)]).then(([data,prefs,tts,voices,savedMarks])=>{
       if (!live) return;
       setDetail(data);setStyle(prefs.style);setOwn(prefs.own);
-      setTtsSettings(tts);setTtsVoices(voices);
-      const id=startId ?? data.position?.chapter_id ?? data.chapters[0]?.id;
+      setTtsSettings(tts);setTtsVoices(voices);setMarks(savedMarks);
+      const id=initialStartId.current ?? data.position?.chapter_id ?? data.chapters[0]?.id;
       if (id) void open(id,id===data.position?.chapter_id ? data.position : top);
       else {setBusy(false);setProblem('这本书还没有章节。');}
     }).catch(error=>{if(live){setBusy(false);setProblem(errorText(error));}});
@@ -300,7 +328,13 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         ttsTestAudio.current=null;
       }
     };
-  },[bookId,startId,open,persist,saveReadingTime,stopTtsPlayback]);
+  },[bookId,open,persist,saveReadingTime,stopTtsPlayback]);
+
+  useEffect(()=>{
+    if(startId&&lastChapter.current&&startId!==lastChapter.current) {
+      void open(startId,top);
+    }
+  },[startId,open]);
 
   const webBook=detail?.book.source==='web';
   const readable=Boolean(chapter?.paragraphs);
@@ -310,7 +344,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     return()=>{void api.preload(bookId,chapter.id,0).catch(()=>{});};
   },[bookId,chapter?.id,readable,style.preloadCount,webBook,report]);
   useEffect(()=>{
-    if(panel!=='toc'||!webBook)return;
+    if(background||panel!=='toc'||!webBook)return;
     let live=true;
     let timer:number|undefined;
     const refresh=async()=>{
@@ -338,7 +372,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   },[chapter,layoutChange,bookId,original,shown,capture,applyAnchor,report]);
 
   useEffect(()=>{
-    if (!scroller.current || !chapter?.paragraphs) return;
+    if (background || !scroller.current || !chapter?.paragraphs) return;
     const container=scroller.current;
     let width=container.clientWidth;
     let height=container.clientHeight;
@@ -412,6 +446,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   },[autoScroll,chapter,persist]);
 
   const scroll=()=>{
+    setSelectionMenu(null);
     if (closingRef.current || !readyRef.current || !scroller.current || nextAnchor.current) return;
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;setPercent(anchor.percent);
@@ -507,7 +542,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   },[busy,go]);
 
   const leave=(destination:()=>void)=>{
-    stopTtsPlayback(false);
+    if(!ttsActiveRef.current)stopTtsPlayback(false);
     persist();
     saveReadingTime();
     destination();
@@ -749,12 +784,80 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     });
   },[markChapter,open,report,scrollToSpoken,stopTtsPlayback]);
 
+  const speakChapterHeading=useCallback((titleText:string,session:number,onDone:()=>void)=>{
+    if(session!==ttsSession.current)return;
+    const settings=ttsSettingsRef.current;
+    const rules=parsePronunciationRules(settings.pronunciationRules);
+    const clean=cleanTextForSpeech(titleText,rules);
+    if(!clean) {onDone();return;}
+
+    const speakHeadingSystem=(fallback=false)=>{
+      if(session!==ttsSession.current)return;
+      if(!window.speechSynthesis) {onDone();return;}
+      setTtsLoading(false);
+      setTtsNote(shortEngineLabel(settings,fallback));
+      const utterance=new SpeechSynthesisUtterance(clean);
+      utterance.lang='zh-CN';
+      utterance.rate=settings.rate;
+      utterance.volume=settings.volume;
+      if(settings.systemVoice) {
+        const matched=window.speechSynthesis.getVoices().find(v=>v.voiceURI===settings.systemVoice);
+        if(matched)utterance.voice=matched;
+      }
+      utterance.onend=()=>{if(session===ttsSession.current)onDone();};
+      utterance.onerror=event=>{
+        if(session!==ttsSession.current||['canceled','interrupted'].includes(event.error))return;
+        onDone();
+      };
+      window.speechSynthesis.speak(utterance);
+    };
+
+    if(settings.engine==='system') {
+      speakHeadingSystem(false);
+      return;
+    }
+    setTtsLoading(true);
+    setTtsNote(shortEngineLabel(settings));
+    void api.ttsSynthesize(clean,settings,`heading-${session}`).then(audioData=>{
+      if(session!==ttsSession.current)return;
+      if(ttsAudio.current) {
+        ttsAudio.current.onended=null;
+        ttsAudio.current.onerror=null;
+        ttsAudio.current.pause();
+        ttsAudio.current=null;
+      }
+      if(ttsAudioUrl.current) {
+        URL.revokeObjectURL(ttsAudioUrl.current);
+        ttsAudioUrl.current='';
+      }
+      const bytes=new Uint8Array(audioData.bytes);
+      const blob=new Blob([bytes],{type:audioData.mimeType||'audio/mpeg'});
+      const url=URL.createObjectURL(blob);
+      const player=new Audio(url);
+      player.volume=ttsSettingsRef.current.volume;
+      ttsAudio.current=player;
+      ttsAudioUrl.current=url;
+      setTtsLoading(false);
+      player.onended=()=>{if(session===ttsSession.current)onDone();};
+      player.onerror=()=>{if(session===ttsSession.current)onDone();};
+      void player.play().catch(()=>{if(session===ttsSession.current)onDone();});
+    }).catch(()=>{
+      if(session!==ttsSession.current)return;
+      if(settings.engine==='edge'&&settings.autoFallback)speakHeadingSystem(true);
+      else onDone();
+    });
+  },[]);
+
   useEffect(()=>{
     if(!ttsResumeChapter.current||!chapter?.id||chapter.id!==ttsResumeChapter.current||!shown?.length)return;
     ttsResumeChapter.current=null;
     const session=++ttsSession.current;
-    speakParagraph(0,session);
-  },[chapter?.id,shown,speakParagraph]);
+    if(ttsSettingsRef.current.speakChapterTitle&&chapter.title) {
+      speakChapterHeading(displayChinese(chapter.title,style.script),session,()=>speakParagraph(0,session));
+    } else {
+      speakParagraph(0,session);
+    }
+  },[chapter?.id,chapter?.title,shown,style.script,speakChapterHeading,speakParagraph]);
 
   const startListening=useCallback((fromParagraph?:number)=>{
     if(!chapterRef.current?.paragraphs)return;
@@ -862,6 +965,27 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   },[ttsPaused,togglePauseTts]);
 
   useEffect(()=>{
+    if(!onTtsStatus)return;
+    if(!ttsActive) {
+      onTtsStatus(null);
+      return;
+    }
+    onTtsStatus({
+      bookId,
+      bookTitle:detail?.book.title??'正在听书',
+      chapterTitle:chapter?.title??'',
+      paused:ttsPaused,
+      loading:ttsLoading,
+      note:ttsNote,
+      togglePause:togglePauseTts,
+      stop:()=>stopTtsPlayback(false)
+    });
+  },[onTtsStatus,ttsActive,bookId,detail?.book.title,chapter?.title,ttsPaused,ttsLoading,ttsNote,togglePauseTts,stopTtsPlayback]);
+
+  useEffect(()=>()=>{onTtsStatus?.(null);},[onTtsStatus]);
+
+  useEffect(()=>{
+    if(background)return;
     const handler=(event:KeyboardEvent)=>{
       if(event.defaultPrevented)return;
       if(event.ctrlKey && !event.altKey && !event.metaKey && event.key==='Tab' && tabs.length>1 && !markAnchor) {
@@ -901,7 +1025,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     };
     window.addEventListener('keydown',handler);
     return ()=>window.removeEventListener('keydown',handler);
-  },[go,page,style.mode,panel,context,immersive,markAnchor,bookId,tabs,switchTab,toggleAutoScroll,toggleTtsShortcut,toggleNightMode]);
+  },[background,go,page,style.mode,panel,context,immersive,markAnchor,bookId,tabs,switchTab,toggleAutoScroll,toggleTtsShortcut,toggleNightMode]);
 
   const togglePanel=(name:typeof panel)=>{
     if(autoScroll) {setAutoScroll(false);persist();}
@@ -910,10 +1034,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     if (name==='marks') void api.marks(bookId).then(setMarks).catch(error=>report(errorText(error)));
   };
 
-  const search=async()=>{
+  const search=async(overrideTerm?:string)=>{
+    const value=overrideTerm??query;
     const ticket=++findLease.current;
-    setHighlightTerm(query.trim());setHighlightIndex(0);
-    try {const found=await api.search(bookId,query);if(ticket===findLease.current)setMatches(found);}
+    setHighlightTerm(value.trim());setHighlightIndex(0);
+    try {const found=await api.search(bookId,value);if(ticket===findLease.current)setMatches(found);}
     catch(error) {report(errorText(error));}
   };
 
@@ -925,15 +1050,67 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     if(mark)scroller.current.scrollTop+=mark.getBoundingClientRect().top-scroller.current.getBoundingClientRect().top-40;
   }
   function highlightLine(line:string,paragraph:number) {
-    const hits=paragraphHits[paragraph];
-    if(!hits?.length)return line;
-    const nodes:ReactNode[]=[];let cursor=0;
-    for(const hit of hits) {
-      nodes.push(line.slice(cursor,hit.start));
-      nodes.push(<mark key={hit.id} data-search-hit={hit.id} className={'reader-highlight'+(hit.id===highlightIndex?' current-hit':'')}>{line.slice(hit.start,hit.end)}</mark>);
-      cursor=hit.end;
+    const hits=paragraphHits[paragraph]??[];
+    const paraMarks=chapterMarks.get(paragraph)??[];
+    if(!hits.length&&!paraMarks.length)return line;
+    type Span={start:number;end:number;kind:'hit'|'note';hitId?:number;note?:string};
+    const spans:Span[]=hits.map(hit=>({start:hit.start,end:hit.end,kind:'hit',hitId:hit.id}));
+    for(const item of paraMarks) {
+      const needle=displayChinese(item.quote,style.script);
+      if(!needle)continue;
+      const pos=line.indexOf(needle);
+      if(pos<0)continue;
+      const end=pos+needle.length;
+      const overlaps=spans.some(existing=>!(end<=existing.start||pos>=existing.end));
+      if(!overlaps)spans.push({start:pos,end,kind:'note',note:item.note||'已标注书签'});
     }
-    nodes.push(line.slice(cursor));return nodes;
+    if(!spans.length)return line;
+    spans.sort((a,b)=>a.start-b.start);
+    const nodes:ReactNode[]=[];let cursor=0;
+    for(const span of spans) {
+      if(span.start>cursor)nodes.push(line.slice(cursor,span.start));
+      if(span.kind==='hit') {
+        nodes.push(<mark key={'h'+span.hitId} data-search-hit={span.hitId} className={'reader-highlight'+(span.hitId===highlightIndex?' current-hit':'')}>{line.slice(span.start,span.end)}</mark>);
+      } else {
+        nodes.push(<span key={'n'+span.start} className="reader-note-mark" title={span.note} onClick={event=>{event.stopPropagation();setPanel('marks');}}>{line.slice(span.start,span.end)}</span>);
+      }
+      cursor=span.end;
+    }
+    if(cursor<line.length)nodes.push(line.slice(cursor));
+    return nodes;
+  }
+
+  function handleSelectionEnd(event:MouseEvent<HTMLElement>) {
+    if(event.button!==0)return;
+    const selection=window.getSelection();
+    if(!selection||selection.isCollapsed||!selection.rangeCount) {
+      setSelectionMenu(null);
+      return;
+    }
+    const quote=selection.toString().trim();
+    if(!quote||quote.length>500) {
+      setSelectionMenu(null);
+      return;
+    }
+    const range=selection.getRangeAt(0);
+    const article=event.currentTarget;
+    if(!article.contains(range.startContainer)||!article.contains(range.endContainer)) {
+      setSelectionMenu(null);
+      return;
+    }
+    const paraEl=(range.startContainer.nodeType===Node.ELEMENT_NODE?range.startContainer as HTMLElement:range.startContainer.parentElement)?.closest<HTMLElement>('[data-paragraph]');
+    if(!paraEl) {
+      setSelectionMenu(null);
+      return;
+    }
+    const rect=range.getBoundingClientRect();
+    if(!rect.width&&!rect.height) {
+      setSelectionMenu(null);
+      return;
+    }
+    const x=Math.max(110,Math.min(window.innerWidth-110,rect.left+rect.width/2));
+    const y=Math.max(66,rect.top-10);
+    setSelectionMenu({x,y,paragraph:Number(paraEl.dataset.paragraph),quote});
   }
 
   const addMark=async()=>{
@@ -1013,10 +1190,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     '--reading-letter-spacing':style.letterSpacing+'px',
     '--background-size':style.backgroundFit==='tile'?'auto':style.backgroundFit,
     '--background-repeat':style.backgroundFit==='tile'?'repeat':'no-repeat',
-    '--background-mask':'rgba(242,234,215,'+style.backgroundOpacity+')',
+    '--background-mask':(style.backgroundTone==='dark'?'rgba(24,29,39,':'rgba(242,234,215,')+style.backgroundOpacity+')',
     '--toc-width':tocWidth+'px'
   } as CSSProperties;
-  return <section className={'reader theme-'+style.theme+(immersive?' immersive':'')} data-testid="reader" style={css}>
+  const themeClass='theme-'+style.theme+(style.theme==='custom'&&style.backgroundTone==='dark'?' theme-custom-dark':'');
+  return <section className={'reader '+themeClass+(immersive?' immersive':'')} data-testid="reader" hidden={background} style={css}>
     <header className="reader-top">
       <nav className="reader-entry" aria-label="阅读导航">
         <button className="reader-action" aria-label="返回书架" title="返回书架" onClick={()=>leave(exit)}><ArrowLeft size={18}/>书架</button>
@@ -1050,7 +1228,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
           <button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button>
           {webBook&&<button className="secondary" onClick={()=>leave(showDetail)}>查看详情／更换书源</button>}
         </div></div>}
-        {chapter&&shown&&<article className="reader-article">
+        {chapter&&shown&&<article className="reader-article" onMouseUp={handleSelectionEnd}>
           <h1>{displayChinese(chapter.title,style.script)}</h1>
           <div className="chapter-metadata" aria-label="章节信息" hidden={!style.metadataVisible}>
             {detail?.book.title&&<span title="作品"><BookOpen size={14} aria-hidden="true"/>{displayChinese(detail.book.title,style.script)}</span>}
@@ -1058,8 +1236,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
             {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
             {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{formatChapterTime(chapter.updated_at)}</span>}
           </div>
-          {shown.map((line,i)=><p key={i} data-paragraph={i} className={ttsActive&&ttsParagraph===i?'reading-spoken':undefined} onContextMenu={event=>{
-            event.preventDefault();setAutoScroll(false);
+          {shown.map((line,i)=><p key={i} data-paragraph={i} className={ttsActive&&ttsParagraph===i?'reading-spoken':undefined}
+            onDoubleClick={()=>{if(ttsActive)startListening(i);}}
+            onContextMenu={event=>{
+            event.preventDefault();setAutoScroll(false);setSelectionMenu(null);
             const selection=window.getSelection(),anchor=selection?.anchorNode;
             const article=event.currentTarget.closest('article');
             const quote=anchor&&article?.contains(anchor)?selection?.toString().trim()??'':'';
@@ -1193,6 +1373,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       </div>
       <button className="reader-action" disabled={index<0||index+1>=chapters.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
+    {selectionMenu&&<div className="selection-popover" role="toolbar" aria-label="划词操作" style={{left:selectionMenu.x,top:selectionMenu.y}} onMouseDown={event=>event.preventDefault()}>
+      <button type="button" onClick={()=>{void api.copyText(selectionMenu.quote).then(()=>report('已复制选中文字')).catch(error=>report(errorText(error)));setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Copy size={13}/>复制</button>
+      <button type="button" onClick={()=>{setAutoScroll(false);setMarkAnchor({paragraph:selectionMenu.paragraph,offset:0,percent:stableAnchor.current.percent});setMarkQuote(selectionMenu.quote);setNote('');setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Bookmark size={13}/>划线笔记</button>
+      <button type="button" onClick={()=>{const term=selectionMenu.quote.slice(0,40);setQuery(term);setPanel('find');setSelectionMenu(null);window.getSelection()?.removeAllRanges();void search(term);}}><Search size={13}/>书内搜</button>
+      <button type="button" onClick={()=>{startListening(selectionMenu.paragraph);setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Volume2 size={13}/>此处听</button>
+    </div>}
     {context&&<ContextMenu x={context.x} y={context.y} actions={contextActions} close={()=>setContext(null)}/>}
     {markAnchor&&<Dialog title="添加书签" close={()=>{setMarkAnchor(null);setMarkQuote('');}}>
       <p className="muted">{markQuote||chapter?.paragraphs?.[markAnchor.paragraph]}</p>

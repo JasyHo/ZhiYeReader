@@ -257,6 +257,10 @@ test('书单：一本书加入多个书单、重命名、删除保留书籍、�
   assert.equal(validStyle({scrollSpeed:999}).scrollSpeed,120);
   assert.equal(validStyle({}).autoScrollNextChapter,false);
   assert.equal(validStyle({autoScrollNextChapter:true}).autoScrollNextChapter,true);
+  assert.equal(validStyle({}).backgroundTone,'light');
+  assert.equal(validStyle({backgroundTone:'dark'}).backgroundTone,'dark');
+  assert.equal(validStyle({backgroundTone:'invalid'}).backgroundTone,'light');
+  assert.equal(validStyle({cleanupRules:'水印='}).cleanupRules,'水印=');
 });
 
 test('本地批量导入：仅选 TXT/EPUB，逐本解析、识别重复内容与损坏文件',async t=>{

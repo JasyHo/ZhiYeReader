@@ -174,7 +174,12 @@ async function run() {
       '自动连播进入第2章',
       100
     );
-    console.log('PASS 听书读音替换、跳过符号行与自动连播下一章');
+    await waitFor(
+      async () => ttsHits.some(hit => hit.body.includes('第2章 远行')),
+      '连播换章自动播报章节标题',
+      60
+    );
+    console.log('PASS 听书读音替换、跳过符号行、换章播报标题与自动连播下一章');
 
     // 4. 设置定时关闭为「播完本章」，播完第 2 章后自动停止，不进入第 3 章
     await ttsPanel.getByLabel('定时关闭选项').selectOption('chapter');
@@ -182,17 +187,23 @@ async function run() {
     assert.match(await page.locator('.reader-article h1').innerText(), /第2章 远行/u);
     console.log('PASS 定时关闭（播完本章）自动停止');
 
-    // 5. 切换为 Edge 语音（测试环境无外网），验证自动回退到系统语音及结束听书后重置定时关闭
+    // 5. 切换为 Edge 语音（测试环境无外网），验证自动回退系统语音、离开阅读页后台迷你条续播及结束重置定时
     await ttsPanel.getByLabel('语音引擎').selectOption('edge');
     await page.evaluate(() => { window.__spoken = []; });
     await page.getByRole('button', { name: '朗读', exact: true }).click();
     await bar.waitFor({ state: 'visible' });
     await waitFor(async () => (await page.evaluate(() => window.__spoken.length)) > 0, 'Edge 失败自动回退系统语音');
     assert.match(await bar.innerText(), /已自动回退/u);
+    await page.getByRole('button', { name: '返回书架', exact: true }).click();
+    const miniBar = page.getByRole('region', { name: '后台听书播放条' });
+    await miniBar.waitFor({ state: 'visible' });
+    assert.match(await miniBar.innerText(), /听书测试/u);
+    await miniBar.getByRole('button', { name: '回到阅读', exact: true }).click();
+    await bar.waitFor({ state: 'visible' });
     await ttsPanel.getByLabel('定时关闭选项').selectOption('15');
     await bar.getByRole('button', { name: '结束听书', exact: true }).click();
     assert.equal(await ttsPanel.getByLabel('定时关闭选项').inputValue(), 'off');
-    console.log('PASS Edge 离线自动回退系统语音与结束重置定时');
+    console.log('PASS Edge 离线自动回退、后台迷你条续播与结束重置定时');
 
     // 6. 重启验证听书设置持久化
     await ttsPanel.getByLabel('语音引擎').selectOption('custom');

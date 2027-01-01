@@ -263,6 +263,11 @@ export function TtsSettingsPanel({ value, voices, sleepOption, sleepRemaining, o
     </label>
 
     <label className="check">
+      <input type="checkbox" checked={value.speakChapterTitle} onChange={event => onChange({ ...value, speakChapterTitle: event.target.checked })}/>
+      连播换章时朗读章节标题
+    </label>
+
+    <label className="check">
       <input type="checkbox" checked={value.preventSleep} onChange={event => onChange({ ...value, preventSleep: event.target.checked })}/>
       听书时防止电脑自动休眠
     </label>
