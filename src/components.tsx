@@ -157,6 +157,7 @@ export function StyleControls({value, change, reset}: {value:Style;change:(style
     </label>)}
     <label className="check"><input type="checkbox" checked={value.indent} onChange={event=>change({...value,indent:event.target.checked})}/>首行缩进</label>
     <label className="check"><input type="checkbox" checked={value.metadataVisible} onChange={event=>change({...value,metadataVisible:event.target.checked})}/>显示章节信息</label>
+    <label className="check"><input type="checkbox" checked={value.autoScrollNextChapter} onChange={event=>change({...value,autoScrollNextChapter:event.target.checked})}/>自动滚动到章末自动下一章</label>
     <label className="field-group">文字显示<select value={value.script} onChange={event=>change({...value,script:event.target.value as Style['script']})}>
       <option value="original">保留原文</option><option value="simplified">简体中文</option><option value="traditional">繁體中文</option>
     </select></label>

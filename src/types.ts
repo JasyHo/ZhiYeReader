@@ -19,7 +19,7 @@ export type Style = {
   titleSize:number; titleTop:number; titleAlign:'left'|'center'|'right'; topSize:number;
   letterSpacing:number; metadataVisible:boolean;
   theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number;
-  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; preloadCount:number;
+  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; autoScrollNextChapter:boolean; preloadCount:number;
 };
 export type TtsEngine = 'edge' | 'system' | 'custom';
 export type TtsCustomFormat = 'openai' | 'generic-post' | 'generic-get';
@@ -147,7 +147,7 @@ interface ReaderApi {
   restoreAutomaticBackup(id:string):Promise<boolean>;
   exportBook(book: string, format: 'txt' | 'epub'): Promise<string | null>;
   openLink(url: string): Promise<void>;
-  fullscreen(): Promise<boolean>;
+  fullscreen(target?: boolean): Promise<boolean>;
   dataLocation(): Promise<string>;
   openDataLocation(): Promise<string>;
 }
@@ -160,7 +160,7 @@ export const defaultStyle:Style = {
   titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
   letterSpacing:0, metadataVisible:true,
   theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
-  mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+  mode:'scroll', script:'original', scrollSpeed:32, autoScrollNextChapter:false, preloadCount:2
 };
 export const defaultTtsSettings: TtsSettings = {
   engine: 'edge',

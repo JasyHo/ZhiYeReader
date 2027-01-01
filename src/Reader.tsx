@@ -1,5 +1,5 @@
-import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Feather, FileText, Info, List, LocateFixed, Maximize, Pause, Search, Settings2, Volume2, X } from 'lucide-react';
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode,type WheelEvent } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Eye, EyeOff, Feather, FileText, Info, List, LocateFixed, Maximize, Moon, Pause, Search, Settings2, Sun, Volume2, X } from 'lucide-react';
 import { AudiobookBar, nextSleepOption, TtsSettingsPanel, type SleepOption } from './AudiobookBar';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
@@ -8,9 +8,9 @@ import { displayChinese,mapOffset } from '../shared/chinese.mjs';
 import {findOccurrences} from '../shared/find-text.mjs';
 import { cleanTextForSpeech, parsePronunciationRules, splitSpeechChunks } from '../shared/tts-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
-import { api, defaultStyle, defaultTtsSettings, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type TocOrder, type TtsAudio, type TtsSettings, type TtsVoice } from './types';
+import { api, defaultStyle, defaultTtsSettings, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type Theme, type TocOrder, type TtsAudio, type TtsSettings, type TtsVoice } from './types';
 
-type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; showDetail:()=>void; report:(message:string)=>void};
+type Props = {tocOrder:TocOrder;changeTocOrder:(order:TocOrder)=>void;setUiTheme:(theme:'light'|'dark')=>void;bookId:string; startId?:string; tabs:ReadingTab[]; selectTab:(id:string)=>void; closeTab:(id:string)=>void; exit:()=>void; showDetail:()=>void; report:(message:string)=>void};
 const top: Anchor={paragraph:0,offset:0,percent:0};
 const tocRowHeight=36;
 const tocOverscan=8;
@@ -21,7 +21,15 @@ const fontFamilies = {
   system:'system-ui,"Microsoft YaHei",sans-serif'
 };
 
-export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,report,tocOrder,changeTocOrder}:Props) {
+function formatChapterTime(raw: string) {
+  if (!raw) return '';
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw.replace('T', ' ').replace(/Z$/u, '');
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,report,tocOrder,changeTocOrder,setUiTheme}:Props) {
   const [detail,setDetail]=useState<Detail>();
   const [chapter,setChapter]=useState<ReadChapter>();
   const [active,setActive]=useState('');
@@ -80,6 +88,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const chapterRef=useRef(chapter);
   chapterRef.current=chapter;
   const [autoScroll,setAutoScroll]=useState(false);
+  const autoScrollResume=useRef<string|null>(null);
+  const [immersive,setImmersive]=useState(false);
+  const [bottomHint,setBottomHint]=useState(false);
+  const bottomWheel=useRef<{count:number;time:number}>({count:0,time:0});
+  const bottomHintTimer=useRef<number|undefined>(undefined);
+  const findInput=useRef<HTMLInputElement>(null);
   const [problem,setProblem]=useState('');
   const [busy,setBusy]=useState(true);
   const [percent,setPercent]=useState(0);
@@ -226,11 +240,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     } finally {closingRef.current=false;}
   }),[bookId,capture,saveReadingTime,stopTtsPlayback]);
 
-  const open=useCallback(async(id:string,anchor:Anchor=top,options?:{keepTts?:boolean})=>{
+  const open=useCallback(async(id:string,anchor:Anchor=top,options?:{keepTts?:boolean;keepAutoScroll?:boolean})=>{
     persist();
     saveReadingTime();
     stopTtsPlayback(Boolean(options?.keepTts));
+    if(!options?.keepAutoScroll)autoScrollResume.current=null;
     setAutoScroll(false);
+    setBottomHint(false);
+    bottomWheel.current={count:0,time:0};
     readyRef.current=false;
     const ticket=++lease.current;
     setActive(id);setProblem('');setBusy(true);setChapter(undefined);
@@ -246,11 +263,13 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       setBusy(false);
       if (!item.paragraphs) {
         if(options?.keepTts)stopTtsPlayback(false);
+        autoScrollResume.current=null;
         setProblem('本章还没有可阅读的正文。');
       }
     } catch(error) {
       if (ticket===lease.current) {
         if(options?.keepTts)stopTtsPlayback(false);
+        autoScrollResume.current=null;
         setProblem(errorText(error));setBusy(false);
       }
     }
@@ -270,7 +289,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     const hidden=()=>{if(document.hidden&&!nextAnchor.current)persist();};
     document.addEventListener('visibilitychange',hidden);
     return ()=>{
-      live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);
+      live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);clearTimeout(bottomHintTimer.current);
       document.removeEventListener('visibilitychange',hidden);
       stopTtsPlayback(false);
       if(ttsTestAudio.current) {
@@ -340,6 +359,19 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     function advance(now:number) {
       const element=container!;
       if(element.scrollTop>=element.scrollHeight-element.clientHeight-1) {
+        if(style.autoScrollNextChapter&&chapterRef.current) {
+          const list=detailRef.current?.chapters??[];
+          const cur=list.findIndex(row=>row.id===chapterRef.current?.id);
+          const nextChapter=cur>=0?list[cur+1]:undefined;
+          if(nextChapter) {
+            if(!list[cur]?.read_at)void api.setRead(bookId,chapterRef.current.id,true).then(readAt=>{
+              setDetail(d=>d?{...d,chapters:d.chapters.map(r=>r.id===chapterRef.current?.id?{...r,read_at:readAt}:r)}:d);
+            }).catch(()=>{});
+            autoScrollResume.current=nextChapter.id;
+            void open(nextChapter.id,top,{keepAutoScroll:true});
+            return;
+          }
+        }
         setAutoScroll(false);
         persist();
         return;
@@ -355,7 +387,20 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     document.addEventListener('visibilitychange',onVisibility);
     frame=requestAnimationFrame(advance);
     return ()=>{cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',onVisibility);};
-  },[autoScroll,style.scrollSpeed,persist]);
+  },[autoScroll,style.scrollSpeed,style.autoScrollNextChapter,bookId,open,persist]);
+
+  useEffect(()=>{
+    if(!autoScrollResume.current||!chapter?.id||chapter.id!==autoScrollResume.current||!chapter.paragraphs)return;
+    autoScrollResume.current=null;
+    setAutoScroll(true);
+  },[chapter?.id,chapter?.paragraphs]);
+
+  useEffect(()=>{
+    if(panel==='find') {
+      findInput.current?.focus();
+      findInput.current?.select();
+    }
+  },[panel]);
 
   const toggleAutoScroll=useCallback(()=>{
     if(!chapter?.paragraphs) return;
@@ -372,11 +417,25 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     timer.current=window.setTimeout(persist,130);
   };
 
-  const changeStyle=(next:Style,scope=own)=>{
+  const changeStyle=useCallback((next:Style,scope=own)=>{
     if(scroller.current && readyRef.current) nextAnchor.current=capture(scroller.current);
     setStyle(next);setLayoutChange(value=>value+1);
     void api.saveStyle(scope?bookId:null,next).catch(error=>report(errorText(error)));
-  };
+  },[bookId,capture,own,report]);
+
+  const toggleNightMode=useCallback(()=>{
+    if(style.theme==='night') {
+      const saved=localStorage.getItem('reader-last-light-theme') as Theme|null;
+      const candidate:Theme=saved&&['paper','white','green','custom'].includes(saved)?saved:'paper';
+      const restored:Theme=candidate==='custom'&&!style.backgroundImage?'paper':candidate;
+      changeStyle({...style,theme:restored});
+      setUiTheme('light');
+    } else {
+      localStorage.setItem('reader-last-light-theme',style.theme);
+      changeStyle({...style,theme:'night'});
+      setUiTheme('dark');
+    }
+  },[style,changeStyle,setUiTheme]);
 
   useEffect(()=>{
     if(style.font!=='custom'||!style.fontData)return;
@@ -808,9 +867,23 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         const next=tabs[(index+(event.shiftKey?-1:1)+tabs.length)%tabs.length];
         event.preventDefault();switchTab(next.id);return;
       }
+      if((event.ctrlKey||event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==='f' && !markAnchor) {
+        event.preventDefault();
+        setPanel('find');
+        window.setTimeout(()=>{findInput.current?.focus();findInput.current?.select();},0);
+        return;
+      }
+      if(event.key==='Escape' && !markAnchor) {
+        if(context) {setContext(null);return;}
+        if(panel) {setPanel(null);return;}
+        if(immersive) {setImmersive(false);return;}
+        void api.fullscreen(false).catch(()=>{});
+        return;
+      }
       if (markAnchor || event.altKey || event.ctrlKey || event.metaKey || (event.target instanceof HTMLElement &&
         (['INPUT','TEXTAREA','SELECT','BUTTON'].includes(event.target.tagName) || event.target.isContentEditable))) return;
-      if (event.key==='Escape' && panel) {setPanel(null);return;}
+      if (!event.repeat && (event.key==='i'||event.key==='I')) {event.preventDefault();setImmersive(value=>!value);return;}
+      if (!event.repeat && (event.key==='n'||event.key==='N')) {event.preventDefault();toggleNightMode();return;}
       if (!event.repeat && (event.key==='r'||event.key==='R')) {event.preventDefault();toggleTtsShortcut();return;}
       if (!event.repeat && (event.key==='a'||event.key==='A')) {event.preventDefault();toggleAutoScroll();return;}
       if (event.key==='f' || event.key==='F') {event.preventDefault();void api.fullscreen();return;}
@@ -826,7 +899,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     };
     window.addEventListener('keydown',handler);
     return ()=>window.removeEventListener('keydown',handler);
-  },[go,page,style.mode,panel,markAnchor,bookId,tabs,switchTab,toggleAutoScroll,toggleTtsShortcut]);
+  },[go,page,style.mode,panel,context,immersive,markAnchor,bookId,tabs,switchTab,toggleAutoScroll,toggleTtsShortcut,toggleNightMode]);
 
   const togglePanel=(name:typeof panel)=>{
     if(autoScroll) {setAutoScroll(false);persist();}
@@ -890,6 +963,31 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     {label:context.quote?'添加笔记':'添加书签',run:()=>{setAutoScroll(false);setMarkAnchor({paragraph:context.paragraph??0,offset:0,percent:stableAnchor.current.percent});setMarkQuote(context.quote??'');setNote('');}}
   ]:[];
   const index=chapters.findIndex(item=>item.id===active);
+  const handleWheel=(event:WheelEvent<HTMLDivElement>)=>{
+    if(style.mode!=='scroll'||busy||!chapter?.paragraphs||index<0||index+1>=chapters.length)return;
+    const el=scroller.current;
+    if(!el)return;
+    if(event.deltaY<0||el.scrollTop<el.scrollHeight-el.clientHeight-2) {
+      if(bottomHint)setBottomHint(false);
+      bottomWheel.current={count:0,time:0};
+      return;
+    }
+    if(event.deltaY<=0)return;
+    const now=Date.now();
+    const prev=bottomWheel.current;
+    if(prev.count>0&&now-prev.time<120)return;
+    const count=now-prev.time<1500?prev.count+1:1;
+    bottomWheel.current={count,time:now};
+    if(count>=2) {
+      bottomWheel.current={count:0,time:0};
+      setBottomHint(false);
+      go(1);
+    } else {
+      setBottomHint(true);
+      window.clearTimeout(bottomHintTimer.current);
+      bottomHintTimer.current=window.setTimeout(()=>{setBottomHint(false);bottomWheel.current={count:0,time:0};},1600);
+    }
+  };
   const css={
     '--reading-font':style.font==='custom'
       ?customFont?.data===style.fontData?'"'+customFont.family+'",'+fontFamilies.song:fontFamilies.song
@@ -905,7 +1003,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     '--background-mask':'rgba(242,234,215,'+style.backgroundOpacity+')',
     '--toc-width':tocWidth+'px'
   } as CSSProperties;
-  return <section className={'reader theme-'+style.theme} data-testid="reader" style={css}>
+  return <section className={'reader theme-'+style.theme+(immersive?' immersive':'')} data-testid="reader" style={css}>
     <header className="reader-top">
       <nav className="reader-entry" aria-label="阅读导航">
         <button className="reader-action" aria-label="返回书架" title="返回书架" onClick={()=>leave(exit)}><ArrowLeft size={18}/>书架</button>
@@ -917,17 +1015,23 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       </div>
       <nav aria-label="阅读工具">
         <button className="icon" aria-label="目录" title="目录" aria-pressed={panel==='toc'} onClick={()=>togglePanel('toc')}><List size={19}/></button>
-        <button className="icon" aria-label="书内搜索" title="书内搜索" aria-pressed={panel==='find'} onClick={()=>togglePanel('find')}><Search size={18}/></button>
+        <button className="icon" aria-label="书内搜索" title="书内搜索 (Ctrl+F)" aria-pressed={panel==='find'} onClick={()=>togglePanel('find')}><Search size={18}/></button>
         <button className="icon" aria-label="书签和笔记" title="书签和笔记" aria-pressed={panel==='marks'} onClick={()=>togglePanel('marks')}><Bookmark size={18}/></button>
         <button className="icon" aria-label={ttsActive?'停止朗读':'朗读'} title={(ttsActive?'停止朗读':'听书朗读')+' (R)'} aria-pressed={ttsActive} disabled={!chapter?.paragraphs} onClick={speech}><Volume2 size={19}/></button>
         <button className="icon" aria-label={autoScroll?'暂停自动滚动':'开启自动滚动'} title={(autoScroll?'暂停自动滚动':'开启自动滚动')+' (A)'} aria-pressed={autoScroll} disabled={!chapter?.paragraphs} onClick={toggleAutoScroll}>{autoScroll?<Pause size={18}/>:<ArrowDown size={18}/>}</button>
+        <button className="icon" aria-label={style.theme==='night'?'切换日间模式':'切换夜间模式'} title={(style.theme==='night'?'切换日间模式':'切换夜间模式')+' (N)'} aria-pressed={style.theme==='night'} onClick={toggleNightMode}>{style.theme==='night'?<Sun size={18}/>:<Moon size={18}/>}</button>
+        <button className="icon" aria-label={immersive?'退出沉浸阅读':'沉浸阅读'} title={(immersive?'退出沉浸阅读':'沉浸阅读')+' (I)'} aria-pressed={immersive} onClick={()=>setImmersive(value=>!value)}>{immersive?<Eye size={18}/>:<EyeOff size={18}/>}</button>
         <button className="icon" aria-label="全屏" title="全屏 (F)" onClick={()=>void api.fullscreen()}><Maximize size={18}/></button>
         <button className="icon" aria-label="阅读设置" title="阅读设置" aria-pressed={panel==='style'} onClick={()=>togglePanel('style')}><Settings2 size={20}/></button>
       </nav>
     </header>
     <ReadingTabs tabs={tabs} active={bookId} select={switchTab} close={closeReadingTab}/>
     <div className="reading-body">
-      <div className="reader-scroll" ref={scroller} onScroll={scroll} tabIndex={0} aria-label="章节正文">
+      {immersive&&<>
+        <button type="button" className="immersive-exit" onClick={()=>setImmersive(false)} title="退出沉浸阅读 (Esc / I)"><Eye size={15}/>退出沉浸</button>
+        <div className="immersive-status" aria-hidden="true"><span>{displayChinese(chapter?.title??'',style.script)}</span><span>{percent}%</span></div>
+      </>}
+      <div className="reader-scroll" ref={scroller} onScroll={scroll} onWheel={handleWheel} tabIndex={0} aria-label="章节正文">
         {busy&&<div className="reader-message" role="status">正在打开章节…</div>}
         {problem&&<div className="reader-message"><p role="alert">{problem}</p><div className="actions">
           <button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button>
@@ -939,7 +1043,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
             {detail?.book.title&&<span title="作品"><BookOpen size={14} aria-hidden="true"/>{displayChinese(detail.book.title,style.script)}</span>}
             {detail?.book.author&&<span title="作者"><Feather size={14} aria-hidden="true"/>{displayChinese(detail.book.author,style.script)}</span>}
             {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
-            {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{chapter.updated_at.replace('T',' ').replace(/Z$/u,' UTC')}</span>}
+            {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{formatChapterTime(chapter.updated_at)}</span>}
           </div>
           {shown.map((line,i)=><p key={i} data-paragraph={i} className={ttsActive&&ttsParagraph===i?'reading-spoken':undefined} onContextMenu={event=>{
             event.preventDefault();setAutoScroll(false);
@@ -955,6 +1059,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
               onClick={()=>void markChapter(chapter.id,!chapters[index]?.read_at)}>{chapters[index]?.read_at?'标为未读':'标为已读'}</button>
             {index+1<chapters.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
           </div>
+          {bottomHint&&index+1<chapters.length&&<p className="wheel-next-hint" role="status">再向下滚动一次进入下一章</p>}
         </article>}
       </div>
       {ttsActive&&(()=>{
@@ -1036,7 +1141,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
             }}/>
         </>}
         {panel==='find'&&<>
-          <form className="inline" onSubmit={event=>{event.preventDefault();void search();}}><input type="search" placeholder="输入关键词" aria-label="书内关键词" value={query} onChange={event=>setQuery(event.target.value)}/><button className="icon" aria-label="执行搜索"><Search size={17}/></button></form>
+          <form className="inline" onSubmit={event=>{event.preventDefault();void search();}}><input ref={findInput} type="search" placeholder="输入关键词" aria-label="书内关键词" value={query} onChange={event=>setQuery(event.target.value)}/><button className="icon" aria-label="执行搜索"><Search size={17}/></button></form>
           {highlightTerm&&<div className="reader-find-nav"><span aria-live="polite">本章 {occurrences.length?highlightIndex+1:0} / {occurrences.length} 处</span>
             <button className="secondary" disabled={!occurrences.length} onClick={()=>nextHit(-1)}>上一处</button><button className="secondary" disabled={!occurrences.length} onClick={()=>nextHit(1)}>下一处</button>
             <button className="plain" onClick={()=>setHighlightTerm('')}>清除高亮</button></div>}

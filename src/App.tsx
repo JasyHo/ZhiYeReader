@@ -1,5 +1,5 @@
 import { useEffect,useState } from 'react';
-import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Plus, Radio, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Plus, Radio, RefreshCw, Search, Settings2, Sun, X } from 'lucide-react';
 import { BookPage } from './BookPage';
 import { ImportDialog } from './ImportDialog';
 import { Reader } from './Reader';
@@ -212,6 +212,10 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
           <div><dt>切换正在阅读的书</dt><dd><kbd>Ctrl</kbd><kbd>Tab</kbd></dd></div>
           <div><dt>开启或暂停自动滚动</dt><dd><kbd>A</kbd></dd></div>
           <div><dt>开启或暂停听书朗读</dt><dd><kbd>R</kbd></dd></div>
+          <div><dt>沉浸阅读（隐藏顶底栏）</dt><dd><kbd>I</kbd></dd></div>
+          <div><dt>一键切换日间／夜间模式</dt><dd><kbd>N</kbd></dd></div>
+          <div><dt>书内搜索</dt><dd><kbd>Ctrl</kbd><kbd>F</kbd></dd></div>
+          <div><dt>关闭侧栏／退出沉浸／退出全屏</dt><dd><kbd>Esc</kbd></dd></div>
           <div><dt>全屏</dt><dd><kbd>F</kbd></dd></div>
         </dl></section>
       </div>
@@ -220,6 +224,11 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
 }
 
 export function App() {
+  const [uiTheme,setUiTheme]=useState<'light'|'dark'>(()=>localStorage.getItem('ui-theme')==='dark'?'dark':'light');
+  useEffect(()=>{
+    document.documentElement.dataset.uiTheme=uiTheme;
+    localStorage.setItem('ui-theme',uiTheme);
+  },[uiTheme]);
   const [knownBooks,setKnownBooks]=useState<Book[]>([]);
   const books=knownBooks.filter(book=>book.shelved);
   const [ready,setReady]=useState(false);
@@ -313,6 +322,7 @@ export function App() {
 
   if (reading) return <>
     <Reader key={reading.bookId} bookId={reading.bookId} startId={reading.chapterId} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
+      setUiTheme={setUiTheme}
       tabs={opened} selectTab={openReading} closeTab={closeTab}
       exit={()=>{setReading(null);navigate('shelf');}}
       showDetail={()=>{setDetail(reading.bookId);setReading(null);reload();}}/>
@@ -326,7 +336,13 @@ export function App() {
       <nav aria-label="主导航">{navigation.map(({id,label,icon:Icon})=><button key={id} className={page===id?'active':''} onClick={()=>navigate(id)}>
         <Icon size={19}/><span>{label}</span>{page===id&&<i/>}
       </button>)}</nav>
-      <div className="sidebar-foot"><span className="small-dot"/><span>本机书库<small>{books.length} 本图书</small></span></div>
+      <div className="sidebar-bottom">
+        <button type="button" className="sidebar-theme-toggle" aria-pressed={uiTheme==='dark'}
+          onClick={()=>setUiTheme(current=>current==='dark'?'light':'dark')}>
+          {uiTheme==='dark'?<Sun size={16}/>:<Moon size={16}/>}<span>{uiTheme==='dark'?'切换日间外观':'切换夜间外观'}</span>
+        </button>
+        <div className="sidebar-foot"><span className="small-dot"/><span>本机书库<small>{books.length} 本图书</small></span></div>
+      </div>
     </aside>
     <main className="main">
       <div>
