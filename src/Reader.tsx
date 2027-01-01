@@ -1,4 +1,4 @@
-import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode,type WheelEvent } from 'react';
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type MouseEvent,type ReactNode,type WheelEvent } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Eye, EyeOff, Feather, FileText, Info, List, LocateFixed, Maximize, Moon, Pause, Search, Settings2, Sun, Volume2, X } from 'lucide-react';
 import { AudiobookBar, nextSleepOption, TtsSettingsPanel, type SleepOption } from './AudiobookBar';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
@@ -93,6 +93,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [bottomHint,setBottomHint]=useState(false);
   const bottomWheel=useRef<{count:number;time:number}>({count:0,time:0});
   const bottomHintTimer=useRef<number|undefined>(undefined);
+  const [progressMode,setProgressMode]=useState<'chapter'|'book'>('chapter');
+  const [scrubChapterIndex,setScrubChapterIndex]=useState<number|null>(null);
   const findInput=useRef<HTMLInputElement>(null);
   const [problem,setProblem]=useState('');
   const [busy,setBusy]=useState(true);
@@ -988,6 +990,17 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       bottomHintTimer.current=window.setTimeout(()=>{setBottomHint(false);bottomWheel.current={count:0,time:0};},1600);
     }
   };
+  const handlePageClick=(event:MouseEvent<HTMLDivElement>)=>{
+    if(style.mode!=='page'||busy||!chapter?.paragraphs)return;
+    if(event.button!==0)return;
+    const target=event.target as HTMLElement|null;
+    if(target?.closest('button,a,input,textarea,select,.chapter-end'))return;
+    if(window.getSelection()?.toString().trim())return;
+    const rect=event.currentTarget.getBoundingClientRect();
+    const ratio=(event.clientX-rect.left)/Math.max(1,rect.width);
+    if(ratio<0.22)page(-1);
+    else if(ratio>0.78)page(1);
+  };
   const css={
     '--reading-font':style.font==='custom'
       ?customFont?.data===style.fontData?'"'+customFont.family+'",'+fontFamilies.song:fontFamilies.song
@@ -1031,7 +1044,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         <button type="button" className="immersive-exit" onClick={()=>setImmersive(false)} title="退出沉浸阅读 (Esc / I)"><Eye size={15}/>退出沉浸</button>
         <div className="immersive-status" aria-hidden="true"><span>{displayChinese(chapter?.title??'',style.script)}</span><span>{percent}%</span></div>
       </>}
-      <div className="reader-scroll" ref={scroller} onScroll={scroll} onWheel={handleWheel} tabIndex={0} aria-label="章节正文">
+      <div className="reader-scroll" ref={scroller} onScroll={scroll} onWheel={handleWheel} onClick={handlePageClick} tabIndex={0} aria-label="章节正文">
         {busy&&<div className="reader-message" role="status">正在打开章节…</div>}
         {problem&&<div className="reader-message"><p role="alert">{problem}</p><div className="actions">
           <button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button>
@@ -1158,7 +1171,26 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     </div>
     <footer className="reader-bottom">
       <button className="reader-action" disabled={index<1||busy} onClick={()=>go(-1)}><ChevronLeft size={18}/>上一章</button>
-      <div className="reading-progress"><small>目录 {index>=0?index+1:0} / {chapters.length}</small><input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/><small>{percent}%</small></div>
+      <div className="reading-progress">
+        <button type="button" className="progress-mode-toggle" title="点击切换「本章进度」或「全书章节」拖动"
+          onClick={()=>{setScrubChapterIndex(null);setProgressMode(mode=>mode==='chapter'?'book':'chapter');}}>
+          {progressMode==='chapter'?`目录 ${index>=0?index+1:0} / ${chapters.length}`:'全书进度'}
+        </button>
+        {progressMode==='chapter'?<>
+          <input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/>
+          <small>{percent}%</small>
+        </>:<>
+          <input type="range" aria-label="全书章节进度" min={0} max={Math.max(0,chapters.length-1)} value={scrubChapterIndex??Math.max(0,index)}
+            disabled={chapters.length<=1||busy}
+            onChange={event=>setScrubChapterIndex(Number(event.target.value))}
+            onPointerUp={()=>{if(scrubChapterIndex!==null&&chapters[scrubChapterIndex]&&chapters[scrubChapterIndex].id!==active){const target=chapters[scrubChapterIndex].id;setScrubChapterIndex(null);void open(target);}else setScrubChapterIndex(null);}}
+            onKeyUp={()=>{if(scrubChapterIndex!==null&&chapters[scrubChapterIndex]&&chapters[scrubChapterIndex].id!==active){const target=chapters[scrubChapterIndex].id;setScrubChapterIndex(null);void open(target);}else setScrubChapterIndex(null);}}
+          />
+          <small className="book-scrub-label" title={chapters[scrubChapterIndex??Math.max(0,index)]?.title}>
+            {(scrubChapterIndex??Math.max(0,index))+1}/{chapters.length}
+          </small>
+        </>}
+      </div>
       <button className="reader-action" disabled={index<0||index+1>=chapters.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
     {context&&<ContextMenu x={context.x} y={context.y} actions={contextActions} close={()=>setContext(null)}/>}

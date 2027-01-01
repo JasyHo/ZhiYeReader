@@ -1,5 +1,5 @@
-import { useEffect,useState } from 'react';
-import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Plus, Radio, RefreshCw, Search, Settings2, Sun, X } from 'lucide-react';
+import { useEffect,useState,type MouseEvent } from 'react';
+import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Play, Plus, Radio, RefreshCw, Search, Settings2, Sun, X } from 'lucide-react';
 import { BookPage } from './BookPage';
 import { ImportDialog } from './ImportDialog';
 import { Reader } from './Reader';
@@ -7,6 +7,7 @@ import { OnlineSearch } from './OnlineSearch';
 import { SourceManager } from './SourceManager';
 import { ReadingTabs } from './ReadingTabs';
 import { CollectionManager } from './Collections';
+import { ContextMenu, type MenuAction } from './ContextMenu';
 import { Cover, Empty, formatDate, formatSize, StyleControls } from './components';
 import { api, defaultStyle,errorText,sourceLabel,type AutomaticBackup,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
 
@@ -24,14 +25,36 @@ const filters=[['all','全部'],['reading','在读'],['later','待读'],['finish
 const jobLabel={queued:'排队中',running:'下载中',paused:'已暂停',failed:'失败',done:'已保存'};
 const sampleLink='https://www.suduguu.com/157/txt.html#dir';
 
-function BookTile({book,open,openNew}:{book:Book;open:()=>void;openNew:()=>void}) {
-  return <div className="book-tile-wrap">
+function BookTile({book,open,read,openNew,onContext}:{book:Book;open:()=>void;read:()=>void;openNew:()=>void;onContext:(event:MouseEvent)=>void}) {
+  const progressRatio = book.total > 0
+    ? book.current_ordinal !== null
+      ? Math.min(100, Math.round(((book.current_ordinal + 1) / book.total) * 100))
+      : book.read_count > 0
+        ? Math.min(100, Math.round((book.read_count / book.total) * 100))
+        : 0
+    : 0;
+  const unreadCount = book.total > 0
+    ? book.current_ordinal !== null
+      ? Math.max(0, book.total - book.current_ordinal - 1)
+      : Math.max(0, book.total - book.read_count)
+    : 0;
+  const statusText = book.current_ordinal !== null
+    ? `${book.pinned ? '已置顶 · ' : ''}读至 ${book.current_ordinal + 1}/${book.total} 章${unreadCount > 0 ? ` · 剩 ${unreadCount} 章` : ' · 已追平'}`
+    : `${book.pinned ? '已置顶 · ' : ''}${book.source === 'web' ? book.saved + ' / ' + book.total + ' 章已离线' : book.total + ' 章 · 可离线阅读'}`;
+  return <div className="book-tile-wrap" onContextMenu={onContext}>
     <button className="book-tile" onClick={open} aria-label={'打开作品 '+book.title}>
-      <Cover book={book}/><span className="tile-name">{book.title}</span>
+      <div className="tile-cover-box">
+        <Cover book={book}/>
+        {progressRatio > 0 && <div className="tile-progress-bar" aria-hidden="true"><span style={{ width: progressRatio + '%' }}/></div>}
+      </div>
+      <span className="tile-name">{book.title}</span>
       <small>{book.author||sourceLabel[book.source]}</small>
-      <small className="tile-status">{book.pinned?'已置顶 · ':''}{book.source==='web'?book.saved+' / '+book.total+' 章已离线':book.total+' 章 · 可离线阅读'}</small>
+      <small className="tile-status" title={book.current_title ? '读至 ' + book.current_title : undefined}>{statusText}</small>
     </button>
-    {Boolean(book.new_chapters)&&<button type="button" className="new-chapters-badge" title="跳到本次更新的第一章" onClick={openNew}>新增 {book.new_chapters} 章</button>}
+    <div className="tile-floating-actions">
+      {Boolean(book.new_chapters)&&<button type="button" className="new-chapters-badge" title="跳到本次更新的第一章" onClick={openNew}>新增 {book.new_chapters} 章</button>}
+      <button type="button" className="tile-quick-read" aria-label={'直接阅读 '+book.title} title={book.chapter_id?'直接继续阅读':'直接开始阅读'} onClick={read}><Play size={12}/>{book.chapter_id?'续读':'阅读'}</button>
+    </div>
   </div>;
 }
 
@@ -255,6 +278,8 @@ export function App() {
   const [origin,setOrigin]=useState('');
   const [message,setMessage]=useState('');
   const [counter,setCounter]=useState(0);
+  const [checkingShelf,setCheckingShelf]=useState(false);
+  const [shelfMenu,setShelfMenu]=useState<{x:number;y:number;book:Book}|null>(null);
   const report=useState(()=> (text:string)=>{setMessage(text);setCounter(value=>value+1);})[0];
   const reload=useState(()=>()=>void api.books(true).then(rows=>{setKnownBooks(rows);setReady(true);}).catch(error=>{setReady(true);report(errorText(error));}))[0];
 
@@ -301,9 +326,35 @@ export function App() {
   const done=(id:string,existing:boolean)=>{
     setImportUrl(null);setSourcePreview(null);setPage('shelf');setDetail(id);reload();report(existing?'已合并到书架中的图书':'已加入书架');
   };
-  const openedPreview=(id:string)=>{
-    setImportUrl(null);setSourcePreview(null);setDetail(id);reload();
+  const openedPreview=(id:string,directRead=false)=>{
+    setImportUrl(null);setSourcePreview(null);
+    if(directRead) openReading(id);
+    else setDetail(id);
+    reload();
   };
+  async function checkShelfUpdates() {
+    const webBooks=books.filter(book=>book.source==='web');
+    if(!webBooks.length||checkingShelf)return;
+    setCheckingShelf(true);
+    let totalAdded=0;
+    let failedCount=0;
+    for(const book of webBooks) {
+      try {totalAdded+=await api.refresh(book.id);}
+      catch {failedCount++;}
+    }
+    setCheckingShelf(false);
+    reload();
+    if(totalAdded>0)report(`检查完成，共发现 ${totalAdded} 个新章节${failedCount?`（${failedCount} 本书源检查失败）`:''}`);
+    else if(failedCount>0)report(`检查完成，${failedCount} 本书源暂时无法连接`);
+    else report('书架上的网络小说均已是最新');
+  }
+  const shelfMenuActions:MenuAction[]=shelfMenu?[
+    {label:shelfMenu.book.chapter_id?'直接继续阅读':'开始阅读',run:()=>openReading(shelfMenu.book.id)},
+    {label:'查看书籍详情',run:()=>setDetail(shelfMenu.book.id)},
+    {label:shelfMenu.book.pinned?'取消置顶':'置顶图书',run:()=>void api.updateBook(shelfMenu.book.id,{pinned:shelfMenu.book.pinned?0:1}).then(()=>{reload();report(shelfMenu.book.pinned?'已取消置顶':'已置顶《'+shelfMenu.book.title+'》');}).catch(error=>report(errorText(error)))},
+    {label:shelfMenu.book.state==='finished'?'标记为在读':'标记为已读完',run:()=>void api.updateBook(shelfMenu.book.id,{state:shelfMenu.book.state==='finished'?'reading':'finished'}).then(()=>{reload();report('已更新阅读状态');}).catch(error=>report(errorText(error)))},
+    {label:'移出书架（保留记录）',run:()=>void api.setShelfMembership(shelfMenu.book.id,false).then(()=>{reload();report('已移出书架，阅读记录仍保留');}).catch(error=>report(errorText(error)))}
+  ]:[];
   const trialBooks=knownBooks.filter(book=>!book.shelved).sort((a,b)=>(b.last_read??b.updated??b.created)-(a.last_read??a.updated??a.created));
   async function addTrialToShelf(book:Book) {
     try {await api.setShelfMembership(book.id,true);reload();report('已将《'+book.title+'》加入书架');}
@@ -347,8 +398,8 @@ export function App() {
     <main className="main">
       <div>
       <header className="topbar">
-        <form className="global-search" onSubmit={event=>{event.preventDefault();setDetail(null);setPage('discover');}}>
-          <Search size={19}/><input type="search" aria-label="搜索书架" placeholder="搜索书名、作者或标签" value={query} onChange={event=>{setQuery(event.target.value);if(detail||page==='settings'||page==='downloads'){setDetail(null);setPage('discover');}}}/>
+        <form className="global-search" onSubmit={event=>{event.preventDefault();setDetail(null);setPage('shelf');}}>
+          <Search size={19}/><input type="search" aria-label="搜索书架" placeholder="搜索书名、作者或标签" value={query} onChange={event=>{setQuery(event.target.value);if(detail||(page!=='shelf'&&page!=='discover')){setDetail(null);setPage('shelf');}}}/>
         </form>
         <span className="topbar-note"><span className="small-dot"/> 书籍保存在此电脑</span>
       </header>
@@ -359,7 +410,12 @@ export function App() {
         deleted={()=>{setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();}}
         read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections} shelfChanged={reload}/>:
       page==='shelf'?<section className="content shelf-page">
-        <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>{!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}</div>
+        <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>
+          <div className="actions">
+            {books.some(book=>book.source==='web')&&<button type="button" className="secondary" disabled={checkingShelf} onClick={()=>void checkShelfUpdates()}><RefreshCw size={16} className={checkingShelf?'spin':undefined}/>{checkingShelf?'正在查更…':'检查更新'}</button>}
+            {!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}
+          </div>
+        </div>
         {!term&&!selectedCollection&&<div className="continue-feature">
           <div className="feature-info">
             <p>{active?(active.chapter_id?'继续阅读':'最近加入'):'从这里开始'}</p>
@@ -378,7 +434,7 @@ export function App() {
         <div className="shelf-collections"><label>书单<select aria-label="按书单筛选" value={selectedCollection?.id??''} onChange={event=>setCollectionId(event.target.value)}>
           <option value="">所有图书</option>{collections.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label><button className="plain" onClick={()=>setManageCollections(true)}>管理书单</button></div>
-        {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)} openNew={()=>openReading(book.id,book.first_new_chapter_id??undefined)}/>)}</div>:
+        {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)} read={()=>openReading(book.id)} openNew={()=>openReading(book.id,book.first_new_chapter_id??undefined)} onContext={event=>{event.preventDefault();setShelfMenu({x:event.clientX,y:event.clientY,book});}}/>)}</div>:
           <Empty title={ready?(selectedCollection?'这个书单里没有符合条件的书':term?'没有匹配的书':'这里还没有图书'):'正在打开书库'}
             description={selectedCollection?'从作品页把图书加入这个书单。':term?'换一个书名、作者或标签试试。':'导入之后，书会显示在这里。'} action={!term&&!selectedCollection?<button className="secondary" onClick={()=>setImportUrl('')}><Plus size={17}/>导入图书</button>:undefined}/>}
         {!term&&!selectedCollection&&!!trialBooks.length&&<section className="recent-trials" aria-label="最近试读">
@@ -414,6 +470,7 @@ export function App() {
       </div>
     </main>
     {manageCollections&&<CollectionManager items={collections} changed={setCollections} close={()=>setManageCollections(false)}/>}
+    {shelfMenu&&<ContextMenu x={shelfMenu.x} y={shelfMenu.y} actions={shelfMenuActions} close={()=>setShelfMenu(null)}/>}
     {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done} opened={openedPreview}
       batchDone={()=>{setPage('shelf');setDetail(null);setCollectionId('');setFilter('all');setQuery('');reload();}}/>}
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}

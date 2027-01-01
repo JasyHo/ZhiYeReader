@@ -9,7 +9,7 @@ type BatchResult = {state:'added'|'existing'|'failed';error?:string};
 type Pick = Preview | {kind:'single';preview:Preview} | PickedBatch | null;
 const labels={added:'已导入',existing:'已在书架',failed:'导入失败'};
 
-export function ImportDialog({close,done,opened,batchDone,initialUrl='',initialPreview=null}:{close:()=>void;done:(id:string,existing:boolean)=>void;opened:(id:string)=>void;batchDone:()=>void;initialUrl?:string;initialPreview?:Preview|null}) {
+export function ImportDialog({close,done,opened,batchDone,initialUrl='',initialPreview=null}:{close:()=>void;done:(id:string,existing:boolean)=>void;opened:(id:string,directRead?:boolean)=>void;batchDone:()=>void;initialUrl?:string;initialPreview?:Preview|null}) {
   const [tab,setTab]=useState<'file'|'web'>(initialUrl?'web':'file');
   const [url,setUrl]=useState(initialUrl);
   const [item,setItem]=useState<Preview|null>(initialPreview);
@@ -85,13 +85,13 @@ export function ImportDialog({close,done,opened,batchDone,initialUrl='',initialP
     catch(e) {setError(errorText(e));}
     finally {setBusy(false);}
   }
-  async function confirm(intent:'open'|'add') {
+  async function confirm(intent:'open'|'read'|'add') {
     if(!item) return;
     setBusy(true);setError('');
     try {
-      if(intent==='open') {
+      if(intent==='open'||intent==='read') {
         const result=await api.openPreview(item.token,title,author);
-        opened(result.id);
+        opened(result.id,intent==='read');
       } else {
         const result=await api.commit(item.token,start,end,title,author);
         done(result.id,result.existing);
@@ -144,7 +144,10 @@ export function ImportDialog({close,done,opened,batchDone,initialUrl='',initialP
         <button className="secondary" onClick={()=>{setStart(1);setEnd(item.chapters.length);}}>整本</button>
       </fieldset>}
       <div className="dialog-actions">
-        {initialPreview&&item.source==='web'&&<button className="primary" disabled={busy||!title.trim()} onClick={()=>void confirm('open')}>开始阅读<ArrowRight size={17}/></button>}
+        {initialPreview&&item.source==='web'&&<>
+          <button className="plain" disabled={busy||!title.trim()} onClick={()=>void confirm('read')}>直达首章正文</button>
+          <button className="primary" disabled={busy||!title.trim()} onClick={()=>void confirm('open')}>开始阅读<ArrowRight size={17}/></button>
+        </>}
         <button className={initialPreview&&item.source==='web'?'secondary':'primary'} disabled={busy||!title.trim()||start<1||end<start||end>item.chapters.length} onClick={()=>void confirm('add')}>加入书架</button>
       </div>
     </>}
