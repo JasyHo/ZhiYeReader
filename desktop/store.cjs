@@ -6,6 +6,7 @@ const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 const { sameWork } = require('../shared/search.mjs');
 const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
+const { ttsDefaults, validTtsSettings } = require('./tts.cjs');
 
 const defaults = Object.freeze({
   font:'song', fontData:'', fontName:'',
@@ -163,18 +164,26 @@ class Library {
     const books=this.all(`SELECT b.*,hidden.key IS NULL AS shelved,
       EXISTS(SELECT 1 FROM settings s WHERE s.key='cover-for-book:'||b.id) AS has_cover,
       EXISTS(SELECT 1 FROM settings s WHERE s.key='sudu-catalog-complete:'||b.id) AS complete_sudu_catalog,
+      badge.value AS update_badge,
       p.chapter_id,p.paragraph,p.percent,p.updated AS last_read,current.title AS current_title,current.ordinal AS current_ordinal,
       COUNT(c.id) AS total,COALESCE(SUM(c.state='ready'),0) AS saved,COUNT(cr.chapter_id) AS read_count,
       COALESCE(SUM(CASE WHEN c.body IS NULL THEN 0 ELSE length(CAST(c.body AS BLOB)) END),0) AS bytes,
       COALESCE(r.seconds,0) AS seconds FROM books b
       LEFT JOIN settings hidden ON hidden.key='off-shelf:'||b.id
+      LEFT JOIN settings badge ON badge.key='update-badge:'||b.id
       LEFT JOIN progress p ON b.id=p.book_id LEFT JOIN chapters current ON p.chapter_id=current.id
       LEFT JOIN chapters c ON b.id=c.book_id LEFT JOIN chapter_reads cr ON c.id=cr.chapter_id LEFT JOIN reading r ON b.id=r.book_id
       ${where} GROUP BY b.id ORDER BY b.pinned DESC,COALESCE(p.updated,b.created) DESC`,...(id!==undefined?[id]:[]));
-    return books.map(book=>({...book,
-      synopsis_placeholder:isSudu(book.url)&&suduDescriptionPlaceholder(book.description),
-      catalog_incomplete:isSudu(book.url)&&book.total>=999&&!book.complete_sudu_catalog
-    }));
+    return books.map(book=>{
+      let parsedBadge=null;
+      if(book.update_badge) { try { parsedBadge=JSON.parse(book.update_badge); } catch { parsedBadge=null; } }
+      return {...book,
+        new_chapters: Number(parsedBadge?.count) > 0 ? Number(parsedBadge.count) : 0,
+        first_new_chapter_id: typeof parsedBadge?.firstChapterId === 'string' ? parsedBadge.firstChapterId : null,
+        synopsis_placeholder:isSudu(book.url)&&suduDescriptionPlaceholder(book.description),
+        catalog_incomplete:isSudu(book.url)&&book.total>=999&&!book.complete_sudu_catalog
+      };
+    });
   }
 
   detail(id) {
@@ -206,10 +215,22 @@ class Library {
     return this.transaction(() => {
       const book = this.get('SELECT * FROM books WHERE id=?', id);
       if (!book || book.origin !== catalog.key) throw new Error('书源地址与书架条目不一致。');
+      const beforeOrigins = new Set(this.all('SELECT origin FROM chapters WHERE book_id=?', id).map(row => row.origin));
       const added = this.addChapters(id, catalog.chapters);
       this.fillBookMetadata(id,catalog);
       if(catalog.completeSuduCatalog)this.putSetting('sudu-catalog-complete:'+id,true);
-      if (added) this.run('UPDATE books SET updated=? WHERE id=?', Date.now(), id);
+      if (added) {
+        const now = Date.now();
+        this.run('UPDATE books SET updated=? WHERE id=?', now, id);
+        const firstNewOrigin = catalog.chapters.find(ch => !beforeOrigins.has(ch.key))?.key;
+        const firstNewRow = firstNewOrigin ? this.get('SELECT id FROM chapters WHERE book_id=? AND origin=?', id, firstNewOrigin) : null;
+        const prevBadge = this.getSetting('update-badge:' + id, null);
+        this.putSetting('update-badge:' + id, {
+          count: (Number(prevBadge?.count) || 0) + added,
+          firstChapterId: prevBadge?.firstChapterId || firstNewRow?.id || null,
+          updated: now
+        });
+      }
       return added;
     });
   }
@@ -416,6 +437,14 @@ class Library {
     const offset = Math.min(body[paragraph].length, Math.max(0, Math.floor(Number(anchor.offset) || 0)));
     const percent = Math.min(100, Math.max(0, Number(anchor.percent) || 0));
     this.run('INSERT OR REPLACE INTO progress VALUES(?,?,?,?,?,?)', book, chapter, paragraph, offset, percent, Date.now());
+    const badge = this.getSetting('update-badge:' + book, null);
+    if (badge) {
+      const currentRow = this.get('SELECT ordinal FROM chapters WHERE id=? AND book_id=?', chapter, book);
+      const firstNewRow = badge.firstChapterId ? this.get('SELECT ordinal FROM chapters WHERE id=? AND book_id=?', badge.firstChapterId, book) : null;
+      if (!firstNewRow || (currentRow && currentRow.ordinal >= firstNewRow.ordinal)) {
+        this.run('DELETE FROM settings WHERE key=?', 'update-badge:' + book);
+      }
+    }
   }
 
   getStyle(id) {
@@ -429,6 +458,16 @@ class Library {
     if (!style) this.run('DELETE FROM settings WHERE key=?', key);
     else this.putSetting(key, validStyle(style));
     return this.getStyle(id);
+  }
+
+  getTts() {
+    return validTtsSettings(this.getSetting('tts', ttsDefaults));
+  }
+
+  putTts(settings) {
+    const next = validTtsSettings(settings);
+    this.putSetting('tts', next);
+    return next;
   }
 
   getSetting(key, fallback) {

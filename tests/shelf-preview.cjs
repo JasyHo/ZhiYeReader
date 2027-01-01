@@ -116,10 +116,16 @@ async function run() {
   await nav('书架').click();
   await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
   assert.equal(await button('打开作品 '+title).count(),0);
-  await button('切换到 '+title,page.getByRole('navigation',{name:'已打开的图书'})).click();
+  const trials=page.getByRole('region',{name:'最近试读'});
+  await visible(trials);
+  await visible(trials.locator('b').getByText(title,{exact:true}));
+  await visible(trials.getByText('读至 '+second,{exact:false}));
+  await button('继续试读',trials).click();
   await visible(page.locator('.reader-article h1').getByText(second,{exact:true}));
   await button('返回书架',page.locator('.reader-top')).click();
   await visible(page.getByRole('heading',{name:'我的书架',exact:true}));
+  await nav('在线搜书').click();
+  await visible(page.locator('.online-search-results .search-status-badge.status-trial').getByText('试读过',{exact:true}));
   await openSearch();
   await importing().getByRole('spinbutton',{name:'起始章节'}).fill('3');
   await importing().getByRole('spinbutton',{name:'结束章节'}).fill('3');
@@ -130,12 +136,14 @@ async function run() {
     return {id:book.id,chapter:(await api.detail(book.id)).position.chapter_id};
   });
   assert.deepEqual(restored,{id:kept.id,chapter:kept.chapter});
+  await nav('在线搜书').click();
+  await visible(page.locator('.online-search-results .search-status-badge.status-shelved').getByText('已在书架',{exact:true}));
   await openSearch();
   await button('开始阅读',importing()).click();
   await visible(button('移出书架',detail()));
   assert.deepEqual(await shelfNames(),[title]);
   assert.deepEqual(errors,[]);
-  console.log('PASS 搜书两个按钮、无入架试读、两个正文入口、加入并移出书架、保留进度和缓存、按范围重新入架');
+  console.log('PASS 搜书两个按钮、无入架试读、最近试读续读、搜书状态标注、加入并移出书架、保留进度和缓存、按范围重新入架');
 }
 
 run().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{

@@ -21,9 +21,31 @@ export type Style = {
   theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number;
   mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; preloadCount:number;
 };
+export type TtsEngine = 'edge' | 'system' | 'custom';
+export type TtsCustomFormat = 'openai' | 'generic-post' | 'generic-get';
+export type TtsVoice = { id: string; name: string; locale: string };
+export type TtsSettings = {
+  engine: TtsEngine;
+  edgeVoice: string;
+  systemVoice: string;
+  rate: number;
+  volume: number;
+  autoNextChapter: boolean;
+  autoFallback: boolean;
+  preventSleep: boolean;
+  pronunciationRules: string;
+  customUrl: string;
+  customFormat: TtsCustomFormat;
+  customApiKey: string;
+  customModel: string;
+  customVoice: string;
+  customHeaders: string;
+  customBody: string;
+};
+export type TtsAudio = { bytes: Uint8Array; mimeType: string };
 export type Anchor = { paragraph: number; offset: number; percent: number };
 export type Position = Anchor & { chapter_id: string; updated: number };
-export type Book = { id: string; title: string; author: string; categories: string; description: string; shelved: number; has_cover: number; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
+export type Book = { id: string; title: string; author: string; categories: string; description: string; shelved: number; has_cover: number; new_chapters?: number; first_new_chapter_id?: string | null; synopsis_placeholder:boolean; catalog_incomplete:boolean; source: 'txt' | 'epub' | 'sample' | 'web'; url: string; created: number; updated: number; state: 'reading' | 'later' | 'finished'; pinned: number; chapter_id: string | null; paragraph: number | null; percent: number | null; current_title: string | null; current_ordinal: number | null; last_read: number | null; total: number; saved: number; read_count: number; bytes: number; seconds: number };
 export type TocOrder = 'asc' | 'desc';
 export type Chapter = { id: string; ordinal: number; title: string; url: string; state: 'ready' | 'available' | 'failed'; error: string; read_at: number | null; word_count: number | null; updated_at: string };
 export type Detail = { book: Book; sourceId:string|null; chapters: Chapter[]; position: Position | null; editions: { url: string; label: string }[] };
@@ -106,6 +128,12 @@ interface ReaderApi {
   progress(book: string, chapter: string, anchor: Anchor): Promise<void>;
   style(book?: string | null): Promise<SavedStyle>;
   saveStyle(book: string | null, style: Style | null): Promise<SavedStyle>;
+  ttsSettings(): Promise<TtsSettings>;
+  saveTtsSettings(settings: TtsSettings): Promise<TtsSettings>;
+  ttsVoices(): Promise<TtsVoice[]>;
+  ttsSynthesize(text: string, override?: Partial<TtsSettings>, requestId?: string): Promise<TtsAudio>;
+  ttsCancel(requestId?: string): Promise<void>;
+  ttsPowerSave(active: boolean): Promise<boolean>;
   search(book: string, term: string): Promise<Match[]>;
   marks(book: string): Promise<Mark[]>;
   addMark(book: string, chapter: string, paragraph: number, note: string,quote?:string): Promise<Mark[]>;
@@ -133,6 +161,24 @@ export const defaultStyle:Style = {
   letterSpacing:0, metadataVisible:true,
   theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
   mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+};
+export const defaultTtsSettings: TtsSettings = {
+  engine: 'edge',
+  edgeVoice: 'zh-CN-XiaoxiaoNeural',
+  systemVoice: '',
+  rate: 1,
+  volume: 1,
+  autoNextChapter: true,
+  autoFallback: true,
+  preventSleep: true,
+  pronunciationRules: '',
+  customUrl: '',
+  customFormat: 'openai',
+  customApiKey: '',
+  customModel: 'tts-1',
+  customVoice: 'alloy',
+  customHeaders: '',
+  customBody: '{\n  "model": "{{model}}",\n  "input": {{text}},\n  "voice": "{{voice}}",\n  "speed": {{rate}}\n}'
 };
 export const sourceLabel = { sample:'示例短篇', txt:'本地 TXT', epub:'本地 EPUB', web:'网页书源' };
 export const errorText = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u,'');

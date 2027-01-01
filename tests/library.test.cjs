@@ -511,3 +511,41 @@ test('速读谷跨页补齐已有目录、替换旧宣传摘要并保留续读�
   assert.equal(info.description,catalog.description);
   assert.equal(pageRequests.length,3);
 });
+
+test('追更角标：刷新新增章节累计计数、记录首新章并在阅读新章后自动清除', t => {
+  const { database } = testDatabase(t);
+  const url = 'https://example.com/book/badge/';
+  const { id } = database.add({
+    key: url, title: '追更测试', author: '作者', categories: '', description: '',
+    source: 'web', url,
+    chapters: [
+      { key: url + '1', title: '第一章', url: url + '1', paragraphs: ['旧正文'] },
+      { key: url + '2', title: '第二章', url: url + '2', paragraphs: ['旧正文二'] }
+    ]
+  });
+  assert.equal(database.detail(id).book.new_chapters, 0);
+
+  const added = database.refresh(id, {
+    key: url, title: '追更测试', author: '作者', categories: '', description: '',
+    source: 'web', url,
+    chapters: [
+      { key: url + '1', title: '第一章', url: url + '1' },
+      { key: url + '2', title: '第二章', url: url + '2' },
+      { key: url + '3', title: '第三章', url: url + '3', paragraphs: ['新章三'] },
+      { key: url + '4', title: '第四章', url: url + '4', paragraphs: ['新章四'] }
+    ]
+  });
+  assert.equal(added, 2);
+  const afterRefresh = database.detail(id);
+  assert.equal(afterRefresh.book.new_chapters, 2);
+  assert.equal(afterRefresh.book.first_new_chapter_id, afterRefresh.chapters[2].id);
+
+  // 读旧章不清除新章角标
+  database.saveProgress(id, afterRefresh.chapters[0].id, { paragraph: 0, offset: 0, percent: 50 });
+  assert.equal(database.detail(id).book.new_chapters, 2);
+
+  // 读到新增的首章后自动清除角标
+  database.saveProgress(id, afterRefresh.chapters[2].id, { paragraph: 0, offset: 0, percent: 10 });
+  assert.equal(database.detail(id).book.new_chapters, 0);
+  assert.equal(database.detail(id).book.first_new_chapter_id, null);
+});
