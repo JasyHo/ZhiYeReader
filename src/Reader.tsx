@@ -921,7 +921,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     <div className="reading-body">
       <div className="reader-scroll" ref={scroller} onScroll={scroll} tabIndex={0} aria-label="章节正文">
         {busy&&<div className="reader-message" role="status">正在打开章节…</div>}
-        {problem&&<div className="reader-message"><p role="alert">{problem}</p><button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button></div>}
+        {problem&&<div className="reader-message"><p role="alert">{problem}</p><div className="actions">
+          <button className="secondary" disabled={!active} onClick={()=>void open(active)}>重新打开</button>
+          {webBook&&<button className="secondary" onClick={()=>leave(showDetail)}>查看详情／更换书源</button>}
+        </div></div>}
         {chapter&&shown&&<article className="reader-article">
           <h1>{displayChinese(chapter.title,style.script)}</h1>
           <div className="chapter-metadata" aria-label="章节信息" hidden={!style.metadataVisible}>

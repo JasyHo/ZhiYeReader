@@ -365,6 +365,14 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .search-status-badge { display: inline-block; flex-shrink: 0; padding: 1px 7px; font-size: 11px; font-weight: 500; border-radius: 999px; }
 .search-status-badge.status-shelved { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .search-status-badge.status-trial { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+.book-tile-wrap { position: relative; min-width: 0; }
+.book-tile-wrap > .book-tile { width: 100%; }
+.new-chapters-badge { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 3px 8px; font-size: 11px; font-weight: 600; border-radius: 999px; background: var(--accent); color: #fff; box-shadow: 0 2px 8px #18212e30; }
+.new-chapters-badge:hover { filter: brightness(1.08); }
+.download-book-groups { display: grid; gap: 8px; margin-bottom: 12px; }
+.download-book-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.download-book-row b { display: block; font-size: 14px; }
+.download-book-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .reader-find-nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
 .reader-find-nav > span { width:100%; color:var(--read-muted); }
 .reader-context-menu { position:fixed; z-index:20; width:min(240px,calc(100vw - 16px)); padding:5px; background:var(--read-bg); color:var(--read-ink); border:1px solid var(--read-border); border-radius:8px; box-shadow:0 8px 28px #18212e35; max-height:calc(100vh - 16px); overflow:auto; }

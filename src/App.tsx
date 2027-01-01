@@ -24,12 +24,15 @@ const filters=[['all','全部'],['reading','在读'],['later','待读'],['finish
 const jobLabel={queued:'排队中',running:'下载中',paused:'已暂停',failed:'失败',done:'已保存'};
 const sampleLink='https://www.suduguu.com/157/txt.html#dir';
 
-function BookTile({book,open}:{book:Book;open:()=>void}) {
-  return <button className="book-tile" onClick={open} aria-label={'打开作品 '+book.title}>
-    <Cover book={book}/><span className="tile-name">{book.title}</span>
-    <small>{book.author||sourceLabel[book.source]}</small>
-    <small className="tile-status">{book.pinned?'已置顶 · ':''}{book.source==='web'?book.saved+' / '+book.total+' 章已离线':book.total+' 章 · 可离线阅读'}</small>
-  </button>;
+function BookTile({book,open,openNew}:{book:Book;open:()=>void;openNew:()=>void}) {
+  return <div className="book-tile-wrap">
+    <button className="book-tile" onClick={open} aria-label={'打开作品 '+book.title}>
+      <Cover book={book}/><span className="tile-name">{book.title}</span>
+      <small>{book.author||sourceLabel[book.source]}</small>
+      <small className="tile-status">{book.pinned?'已置顶 · ':''}{book.source==='web'?book.saved+' / '+book.total+' 章已离线':book.total+' 章 · 可离线阅读'}</small>
+    </button>
+    {Boolean(book.new_chapters)&&<button type="button" className="new-chapters-badge" title="跳到本次更新的第一章" onClick={openNew}>新增 {book.new_chapters} 章</button>}
+  </div>;
 }
 
 function DownloadsPage({books,report,changed}:{books:Book[];report:(message:string)=>void;changed:()=>void}) {
@@ -61,6 +64,15 @@ function DownloadsPage({books,report,changed}:{books:Book[];report:(message:stri
   const active=jobs.filter(job=>['queued','running'].includes(job.state)).length;
   const done=jobs.filter(job=>job.state==='done').length;
   const failed=jobs.filter(job=>job.state==='failed').length;
+  const byBook=Array.from(jobs.reduce((map,job)=>{
+    const entry=map.get(job.book_id)??{bookId:job.book_id,title:job.book_title,active:0,paused:0,done:0,failed:0};
+    if(job.state==='queued'||job.state==='running')entry.active++;
+    else if(job.state==='paused')entry.paused++;
+    else if(job.state==='done')entry.done++;
+    else if(job.state==='failed')entry.failed++;
+    map.set(job.book_id,entry);
+    return map;
+  },new Map<string,{bookId:string;title:string;active:number;paused:number;done:number;failed:number}>()).values());
   return <section className="content">
     <div className="page-heading"><h1>下载与更新</h1><p>查看离线任务和网络小说的新章节。</p></div>
     <div className="download-counters"><div><b>{active}</b>进行中</div><div><b>{done}</b>已保存</div><div><b>{failed}</b>失败</div></div>
@@ -70,6 +82,14 @@ function DownloadsPage({books,report,changed}:{books:Book[];report:(message:stri
       <button className="secondary" disabled={!failed} onClick={()=>void action('retry')}>重试失败</button>
       <button className="plain" disabled={!done} onClick={()=>void action('clear')}>清除已完成</button>
     </div></div>
+    {!!byBook.length&&<div className="download-book-groups" aria-label="按作品管理下载">{byBook.map(group=><div key={group.bookId} className="download-book-row">
+      <div><b>{group.title}</b><small>进行中 {group.active} · 已保存 {group.done} · 失败 {group.failed}{group.paused?' · 暂停 '+group.paused:''}</small></div>
+      <div className="actions">
+        {group.active>0&&<button type="button" className="secondary" onClick={()=>void action('pause',group.bookId)}>暂停本书</button>}
+        {group.paused>0&&<button type="button" className="secondary" onClick={()=>void action('resume',group.bookId)}>继续本书</button>}
+        {group.failed>0&&<button type="button" className="secondary" onClick={()=>void action('retry',group.bookId)}>重试本书失败</button>}
+      </div>
+    </div>)}</div>}
     <div className="sub-filter"><label>状态<select value={filter} onChange={event=>setFilter(event.target.value as typeof filter)}>
       <option value="all">全部</option>{Object.entries(jobLabel).map(([key,label])=><option key={key} value={key}>{label}</option>)}
     </select></label></div>
@@ -339,7 +359,7 @@ export function App() {
         <div className="shelf-collections"><label>书单<select aria-label="按书单筛选" value={selectedCollection?.id??''} onChange={event=>setCollectionId(event.target.value)}>
           <option value="">所有图书</option>{collections.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label><button className="plain" onClick={()=>setManageCollections(true)}>管理书单</button></div>
-        {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)}/>)}</div>:
+        {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)} openNew={()=>openReading(book.id,book.first_new_chapter_id??undefined)}/>)}</div>:
           <Empty title={ready?(selectedCollection?'这个书单里没有符合条件的书':term?'没有匹配的书':'这里还没有图书'):'正在打开书库'}
             description={selectedCollection?'从作品页把图书加入这个书单。':term?'换一个书名、作者或标签试试。':'导入之后，书会显示在这里。'} action={!term&&!selectedCollection?<button className="secondary" onClick={()=>setImportUrl('')}><Plus size={17}/>导入图书</button>:undefined}/>}
         {!term&&!selectedCollection&&!!trialBooks.length&&<section className="recent-trials" aria-label="最近试读">
