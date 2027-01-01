@@ -6,6 +6,7 @@ const { suduDescriptionPlaceholder } = require('./book-metadata.cjs');
 const { displayChinese,mapOffset } = require('../shared/chinese.mjs');
 const { sameWork } = require('../shared/search.mjs');
 const { countWords,wordCount,updateTime } = require('./chapter-metadata.cjs');
+const { ttsDefaults, validTtsSettings } = require('./tts.cjs');
 
 const defaults = Object.freeze({
   font:'song', fontData:'', fontName:'',
@@ -429,6 +430,16 @@ class Library {
     if (!style) this.run('DELETE FROM settings WHERE key=?', key);
     else this.putSetting(key, validStyle(style));
     return this.getStyle(id);
+  }
+
+  getTts() {
+    return validTtsSettings(this.getSetting('tts', ttsDefaults));
+  }
+
+  putTts(settings) {
+    const next = validTtsSettings(settings);
+    this.putSetting('tts', next);
+    return next;
   }
 
   getSetting(key, fallback) {

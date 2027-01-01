@@ -15,6 +15,7 @@ const { SourceRegistry, DEFAULT_ID } = require('./book-sources.cjs');
 const { MAX_SOURCE_JSON } = require('./source-link.cjs');
 const { searchWeb } = require('./web-search.cjs');
 const {AutomaticBackups}=require('./automatic-backups.cjs');
+const { EDGE_VOICES, synthesizeSpeech, validTtsSettings } = require('./tts.cjs');
 
 let window;
 let library;
@@ -31,6 +32,7 @@ const pending = new Map();
 const editionPreviews = new Map();
 const onlineSearches=new Map();
 const onlinePreviews=new Map();
+const ttsRequests=new Map();
 const pickedBatches = new Map();
 const name = '纸页阅读器';
 const testing = !app.isPackaged && process.env.ZHIYE_TEST === '1';
@@ -357,6 +359,44 @@ function handlers() {
     progress: (id, chapter, anchor) => { library.saveProgress(id, chapter, anchor); },
     style: id => library.getStyle(id),
     saveStyle: (id, style) => library.putStyle(id, style),
+    ttsSettings: () => {
+      const saved = library.getSetting('tts', null);
+      if (!saved && testing && !process.env.ZHIYE_TEST_EDGE_WS) {
+        return validTtsSettings({ engine: 'system' });
+      }
+      return library.getTts();
+    },
+    saveTtsSettings: settings => library.putTts(settings),
+    ttsVoices: () => EDGE_VOICES,
+    ttsSynthesize: async (text, override, requestId) => {
+      const merged = validTtsSettings(override ? { ...library.getTts(), ...override } : library.getTts());
+      if (testing && merged.engine === 'edge' && !process.env.ZHIYE_TEST_EDGE_WS) {
+        throw new Error('测试环境未启用外网 Edge 语音服务。');
+      }
+      const controller = new AbortController();
+      if (requestId) {
+        ttsRequests.get(requestId)?.abort();
+        ttsRequests.set(requestId, controller);
+      }
+      try {
+        return await synthesizeSpeech(text, merged, {
+          signal: controller.signal,
+          endpoint: testing && process.env.ZHIYE_TEST_EDGE_WS ? process.env.ZHIYE_TEST_EDGE_WS : undefined,
+          fetch: testing || envProxy ? fetch : (...args) => net.fetch(...args)
+        });
+      } finally {
+        if (requestId && ttsRequests.get(requestId) === controller) ttsRequests.delete(requestId);
+      }
+    },
+    ttsCancel: requestId => {
+      if (requestId) {
+        ttsRequests.get(requestId)?.abort();
+        ttsRequests.delete(requestId);
+      } else {
+        for (const controller of ttsRequests.values()) controller.abort();
+        ttsRequests.clear();
+      }
+    },
     search: (book, term) => library.find(book, term),
     marks: book => library.marks(book),
     addMark: (book, chapter, paragraph, note, quote) => library.addMark(book, chapter, paragraph, note, quote),
@@ -477,5 +517,7 @@ app.on('will-quit',()=>{
   onlineSearches.clear();
   for(const controller of onlinePreviews.values())controller.abort();
   onlinePreviews.clear();
+  for(const controller of ttsRequests.values())controller.abort();
+  ttsRequests.clear();
   clearInterval(autoTimer);clearTimeout(closeTimer);downloads?.close();library?.close();library=null;
 });

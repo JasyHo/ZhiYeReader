@@ -1,0 +1,203 @@
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { mkdtemp, mkdir, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { _electron } = require('playwright');
+
+const root = resolve(__dirname, '..');
+const outputs = resolve(root, 'test-results');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+function makeSilentWav(durationMs = 60) {
+  const sampleRate = 8000;
+  const numSamples = Math.floor(sampleRate * durationMs / 1000);
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  return buf;
+}
+
+async function waitFor(check, label, max = 80) {
+  for (let i = 0; i < max; i++) {
+    if (await check()) return;
+    await wait(120);
+  }
+  throw new Error('Timed out: ' + label);
+}
+
+async function run() {
+  await mkdir(outputs, { recursive: true });
+  const scratch = await mkdtemp(join(tmpdir(), 'zhiye-audiobook-'));
+  const ttsHits = [];
+  const wav = makeSilentWav(80);
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      ttsHits.push({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString('utf8') });
+      res.writeHead(200, { 'Content-Type': 'audio/wav' });
+      res.end(wav);
+    });
+  });
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+  const ttsUrl = `http://127.0.0.1:${server.address().port}/v1/audio/speech`;
+
+  const failures = [];
+  let electron;
+  let page;
+
+  async function launch() {
+    electron = await _electron.launch({
+      args: [root],
+      env: { ...process.env, ZHIYE_TEST: '1', ZHIYE_TEST_DATA: join(scratch, 'profile') },
+      timeout: 25000
+    });
+    page = await electron.firstWindow();
+    await page.setViewportSize({ width: 1320, height: 850 });
+    page.on('pageerror', err => failures.push(err.message));
+    page.on('dialog', d => void d.dismiss());
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('heading', { name: '我的书架', exact: true }).waitFor({ state: 'visible', timeout: 12000 });
+  }
+
+  try {
+    await launch();
+
+    // 导入一本包含 3 章短正文的 TXT 图书用于听书测试
+    const sampleTxt = [
+      '第1章 初见',
+      '第一段测试正文，用于验证听书高亮和朗读控制。',
+      '第二段测试正文，继续向前推进。',
+      '第三段测试正文，用于验证右键从此处开始听。',
+      '',
+      '第2章 远行',
+      '第二章第一段，用于验证自动连播下一章。',
+      '第二章第二段，用于验证播完本章定时停止。',
+      '',
+      '第3章 尾声',
+      '第三章正文，不应在播完本章定时停止后自动播放。'
+    ].join('\n');
+
+    await page.evaluate(async text => {
+      await window.readerApi.importFile('听书测试.txt', new TextEncoder().encode(text));
+    }, sampleTxt);
+    await page.reload();
+    await page.getByRole('button', { name: '打开作品 听书测试', exact: true }).click();
+    await page.getByRole('button', { name: '开始阅读', exact: true }).click();
+    await page.getByRole('heading', { name: '第1章 初见', exact: true }).waitFor({ state: 'visible' });
+
+    // 1. 系统语音听书、控制栏、高亮、暂停/继续、上下段、语速、右键从这里开始听
+    await page.evaluate(() => {
+      window.__spoken = [];
+      speechSynthesis.speak = utterance => { window.__spoken.push(utterance.text); window.__lastUtterance = utterance; };
+      speechSynthesis.cancel = () => { window.__spoken.push('STOP'); };
+    });
+
+    await page.getByRole('button', { name: '朗读', exact: true }).click();
+    const bar = page.getByRole('region', { name: '听书控制栏' });
+    await bar.waitFor({ state: 'visible' });
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '0', '第1段高亮');
+    assert.match((await page.evaluate(() => window.__spoken))[0], /第一段测试正文/u);
+
+    // 暂停与继续
+    await bar.getByRole('button', { name: '暂停听书', exact: true }).click();
+    await bar.getByRole('button', { name: '继续听书', exact: true }).waitFor({ state: 'visible' });
+    await bar.getByRole('button', { name: '继续听书', exact: true }).click();
+    await bar.getByRole('button', { name: '暂停听书', exact: true }).waitFor({ state: 'visible' });
+
+    // 下一段 / 上一段
+    await bar.getByRole('button', { name: '下一段', exact: true }).click();
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '切到第2段');
+    await bar.getByRole('button', { name: '上一段', exact: true }).click();
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '0', '切回第1段');
+
+    // 右键第 3 段选择「从这里开始听」
+    await page.locator('p[data-paragraph="2"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '从这里开始听', exact: true }).click();
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '2', '右键从第3段开始听');
+
+    // 切换语速并截图验收控制栏与段落高亮
+    await bar.getByRole('button', { name: '切换语速', exact: true }).click();
+    assert.match(await bar.getByRole('button', { name: '切换语速', exact: true }).innerText(), /1\.25x/u);
+
+    // 2. 打开听书设置，配置自定义 OpenAI 兼容 TTS 并试听 + 自动连播下一章
+    await bar.getByRole('button', { name: '听书设置', exact: true }).click();
+    const ttsPanel = page.getByRole('complementary', { name: '听书设置面板' });
+    await ttsPanel.waitFor({ state: 'visible' });
+    await page.screenshot({ path: join(outputs, 'audiobook-reader.png') });
+    await ttsPanel.getByLabel('语音引擎').selectOption('custom');
+    await ttsPanel.getByLabel('自定义 TTS 接口地址').fill(ttsUrl);
+    await ttsPanel.getByLabel('TTS 音色标识').fill('zh-test-voice');
+
+    const beforeTestHits = ttsHits.length;
+    await ttsPanel.getByRole('button', { name: '试听当前语音', exact: true }).click();
+    await waitFor(async () => ttsHits.length > beforeTestHits, '试听请求到达自定义 TTS');
+    const lastTestBody = JSON.parse(ttsHits.at(-1).body);
+    assert.equal(lastTestBody.voice, 'zh-test-voice');
+    assert.match(lastTestBody.input, /纸页阅读器听书功能/u);
+    console.log('PASS 听书控制栏、高亮、右键从此处听与自定义 HTTP TTS 试听');
+
+    // 3. 验证自定义 HTTP TTS 播完第 1 章最后一段后自动连播第 2 章
+    await page.locator('p[data-paragraph="2"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '从这里开始听', exact: true }).click();
+    await waitFor(
+      async () => (await page.locator('.reader-article h1').innerText()).includes('第2章 远行'),
+      '自动连播进入第2章',
+      100
+    );
+    console.log('PASS 听书自动连播下一章');
+
+    // 4. 设置定时关闭为「播完本章」，播完第 2 章后自动停止，不进入第 3 章
+    await ttsPanel.getByLabel('定时关闭选项').selectOption('chapter');
+    await waitFor(async () => (await bar.count()) === 0, '播完本章后自动停止听书', 100);
+    assert.match(await page.locator('.reader-article h1').innerText(), /第2章 远行/u);
+    console.log('PASS 定时关闭（播完本章）自动停止');
+
+    // 5. 切换为 Edge 语音（测试环境无外网），验证自动回退到系统语音
+    await ttsPanel.getByLabel('语音引擎').selectOption('edge');
+    await page.evaluate(() => { window.__spoken = []; });
+    await page.getByRole('button', { name: '朗读', exact: true }).click();
+    await bar.waitFor({ state: 'visible' });
+    await waitFor(async () => (await page.evaluate(() => window.__spoken.length)) > 0, 'Edge 失败自动回退系统语音');
+    assert.match(await bar.innerText(), /已自动回退/u);
+    await bar.getByRole('button', { name: '结束听书', exact: true }).click();
+    console.log('PASS Edge 离线自动回退系统语音');
+
+    // 6. 重启验证听书设置持久化
+    await ttsPanel.getByLabel('语音引擎').selectOption('custom');
+    await electron.close();
+    electron = null;
+    await launch();
+    const persisted = await page.evaluate(() => window.readerApi.ttsSettings());
+    assert.equal(persisted.engine, 'custom');
+    assert.equal(persisted.customUrl, ttsUrl);
+    assert.equal(persisted.customVoice, 'zh-test-voice');
+    assert.equal(persisted.rate, 1.25);
+    console.log('PASS 听书设置重启持久化');
+
+    assert.deepEqual(failures, []);
+    console.log('ALL AUDIOBOOK CHECKS PASSED');
+  } finally {
+    if (electron) await electron.close();
+    await new Promise(resolveClose => server.close(resolveClose));
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+run().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

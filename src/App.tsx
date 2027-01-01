@@ -188,6 +188,7 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
           <div><dt>上下阅读一屏</dt><dd><kbd>PgUp</kbd><kbd>PgDn</kbd></dd></div>
           <div><dt>切换正在阅读的书</dt><dd><kbd>Ctrl</kbd><kbd>Tab</kbd></dd></div>
           <div><dt>开启或暂停自动滚动</dt><dd><kbd>A</kbd></dd></div>
+          <div><dt>开启或暂停听书朗读</dt><dd><kbd>R</kbd></dd></div>
           <div><dt>全屏</dt><dd><kbd>F</kbd></dd></div>
         </dl></section>
       </div>

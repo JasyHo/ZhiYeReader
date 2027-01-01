@@ -340,6 +340,17 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .automatic-backup { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 0; border-bottom:1px solid var(--line); }
 .automatic-backup small { display:block; color:var(--muted); margin-top:4px; }
 .reader-highlight.current-hit { outline:2px solid var(--read-muted); outline-offset:1px; }
+.reader-article p.reading-spoken { background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: -3px 0 0 0 var(--accent); border-radius: 4px; padding: 3px 8px; margin-inline: -8px; transition: background 0.18s ease; }
+.audiobook-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 8px 14px; background: color-mix(in srgb, var(--read-bg) 94%, transparent); color: var(--read-ink); border: 1px solid var(--read-border); border-radius: 14px; box-shadow: 0 10px 30px #18212e2e; backdrop-filter: blur(8px); }
+.audiobook-controls,.audiobook-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.audiobook-play { width: 34px; height: 34px; padding: 0; border-radius: 50%; justify-content: center; }
+.audiobook-status { min-width: 110px; max-width: 260px; overflow: hidden; }
+.audiobook-status strong { display: block; font-size: 13px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audiobook-status small { display: block; font-size: 12px; color: var(--read-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audiobook-chip { height: 30px; padding: 0 9px; font-size: 12px; gap: 4px; border-radius: 8px; }
+.audiobook-chip[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.tts-custom-box { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--read-border); border-radius: 8px; background: color-mix(in srgb, var(--read-control) 50%, transparent); }
+.tts-controls textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; resize: vertical; }
 .reader-find-nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
 .reader-find-nav > span { width:100%; color:var(--read-muted); }
 .reader-context-menu { position:fixed; z-index:20; width:min(240px,calc(100vw - 16px)); padding:5px; background:var(--read-bg); color:var(--read-ink); border:1px solid var(--read-border); border-radius:8px; box-shadow:0 8px 28px #18212e35; max-height:calc(100vh - 16px); overflow:auto; }
