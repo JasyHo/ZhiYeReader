@@ -272,6 +272,11 @@ export function App() {
   const openedPreview=(id:string)=>{
     setImportUrl(null);setSourcePreview(null);setDetail(id);reload();
   };
+  const trialBooks=knownBooks.filter(book=>!book.shelved).sort((a,b)=>(b.last_read??b.updated??b.created)-(a.last_read??a.updated??a.created));
+  async function addTrialToShelf(book:Book) {
+    try {await api.setShelfMembership(book.id,true);reload();report('已将《'+book.title+'》加入书架');}
+    catch(error){report(errorText(error));}
+  }
   const active=books.filter(book=>book.last_read).sort((a,b)=>(b.last_read??0)-(a.last_read??0))[0]??books[0];
   const term=query.trim().toLocaleLowerCase();
   const matches=books.filter(book=>!term||[book.title,book.author,book.categories].some(word=>word.toLocaleLowerCase().includes(term)));
@@ -337,6 +342,22 @@ export function App() {
         {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)}/>)}</div>:
           <Empty title={ready?(selectedCollection?'这个书单里没有符合条件的书':term?'没有匹配的书':'这里还没有图书'):'正在打开书库'}
             description={selectedCollection?'从作品页把图书加入这个书单。':term?'换一个书名、作者或标签试试。':'导入之后，书会显示在这里。'} action={!term&&!selectedCollection?<button className="secondary" onClick={()=>setImportUrl('')}><Plus size={17}/>导入图书</button>:undefined}/>}
+        {!term&&!selectedCollection&&!!trialBooks.length&&<section className="recent-trials" aria-label="最近试读">
+          <div className="section-head"><h2>最近试读</h2><small className="muted">{trialBooks.length} 本未入架，已保留阅读进度</small></div>
+          <div className="trial-list">{trialBooks.map(book=><div key={book.id} className="trial-item">
+            <button type="button" className="trial-main" onClick={()=>setDetail(book.id)}>
+              <Cover book={book}/>
+              <span>
+                <b>{book.title}</b>
+                <small>{[book.author||sourceLabel[book.source],book.current_title?'读至 '+book.current_title:'尚未开始阅读'].filter(Boolean).join(' · ')}</small>
+              </span>
+            </button>
+            <div className="actions">
+              <button type="button" className="secondary" onClick={()=>openReading(book.id)}>{book.chapter_id?'继续试读':'开始试读'}</button>
+              <button type="button" className="plain" onClick={()=>void addTrialToShelf(book)}>加入书架</button>
+            </div>
+          </div>)}</div>
+        </section>}
       </section>:page==='discover'?<section className="content">
         <div className="page-heading"><h1>发现</h1><p>浏览已收录的图书，或从网页导入新作品。</p></div>
         <div className="discover-box"><Compass size={29}/><div><h2>从网页导入</h2><p>支持速读谷作品、章节、TXT 下载页面，以及具有静态目录的常见小说站。</p></div>
@@ -347,7 +368,7 @@ export function App() {
           <select aria-label="按来源筛选" value={origin} onChange={event=>setOrigin(event.target.value)}><option value="">所有来源</option>{Object.entries(sourceLabel).map(([key,label])=><option value={key} key={key}>{label}</option>)}</select>
         </div></div>
         {found.length?<div className="discover-list">{found.map(book=><button key={book.id} onClick={()=>setDetail(book.id)}><Cover book={book}/><div><strong>{book.title}</strong><small>{book.author||sourceLabel[book.source]}</small><span>{book.categories||sourceLabel[book.source]}</span></div><small>收录于 {formatDate(book.created)}</small></button>)}</div>:<Empty title="暂未找到符合条件的书" description="修改筛选条件，或导入一本图书。"/>}
-      </section>:page==='online'?<OnlineSearch preview={setSourcePreview} manage={()=>navigate('sources')}/>:
+      </section>:page==='online'?<OnlineSearch knownBooks={knownBooks} preview={setSourcePreview} manage={()=>navigate('sources')}/>:
       page==='sources'?<SourceManager report={report}/>:
       page==='downloads'?<DownloadsPage books={books} report={report} changed={reload}/>:
       <SettingsPage books={books} report={report} reload={reload} restored={restoreLibrary}/>}

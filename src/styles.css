@@ -353,6 +353,18 @@ kbd { background: #eff2fa; border: 1px solid var(--line); padding: 2px 4px; bord
 .tts-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .tts-preset-btn { padding: 4px 8px; font-size: 12px; min-height: 28px; }
 .tts-controls textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; resize: vertical; }
+.recent-trials { margin-top: 28px; }
+.trial-list { display: grid; gap: 10px; }
+.trial-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.trial-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; background: transparent; padding: 0; text-align: left; }
+.trial-main .cover { width: 42px; height: 56px; flex-shrink: 0; }
+.trial-main span { min-width: 0; }
+.trial-main b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trial-main small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.online-book-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.search-status-badge { display: inline-block; flex-shrink: 0; padding: 1px 7px; font-size: 11px; font-weight: 500; border-radius: 999px; }
+.search-status-badge.status-shelved { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.search-status-badge.status-trial { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
 .reader-find-nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
 .reader-find-nav > span { width:100%; color:var(--read-muted); }
 .reader-context-menu { position:fixed; z-index:20; width:min(240px,calc(100vw - 16px)); padding:5px; background:var(--read-bg); color:var(--read-ink); border:1px solid var(--read-border); border-radius:8px; box-shadow:0 8px 28px #18212e35; max-height:calc(100vh - 16px); overflow:auto; }
