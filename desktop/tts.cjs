@@ -32,6 +32,8 @@ const ttsDefaults = Object.freeze({
   volume: 1,
   autoNextChapter: true,
   autoFallback: true,
+  preventSleep: true,
+  pronunciationRules: '',
   customUrl: '',
   customFormat: 'openai',
   customApiKey: '',
@@ -51,6 +53,8 @@ function validTtsSettings(value = {}) {
   if (Number.isFinite(src.volume)) result.volume = Math.round(Math.max(0.1, Math.min(1, Number(src.volume))) * 100) / 100;
   if (typeof src.autoNextChapter === 'boolean') result.autoNextChapter = src.autoNextChapter;
   if (typeof src.autoFallback === 'boolean') result.autoFallback = src.autoFallback;
+  if (typeof src.preventSleep === 'boolean') result.preventSleep = src.preventSleep;
+  if (typeof src.pronunciationRules === 'string') result.pronunciationRules = src.pronunciationRules.slice(0, 8000);
   if (typeof src.customUrl === 'string') result.customUrl = src.customUrl.trim().slice(0, 1000);
   if (['openai', 'generic-post', 'generic-get'].includes(src.customFormat)) result.customFormat = src.customFormat;
   if (typeof src.customApiKey === 'string') result.customApiKey = src.customApiKey.trim().slice(0, 500);

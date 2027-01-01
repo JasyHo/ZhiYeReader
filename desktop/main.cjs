@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification, clipboard, powerSaveBlocker } = require('electron');
 const { join, basename } = require('node:path');
 const { readFile, writeFile, stat, mkdir } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
@@ -33,6 +33,7 @@ const editionPreviews = new Map();
 const onlineSearches=new Map();
 const onlinePreviews=new Map();
 const ttsRequests=new Map();
+let ttsSleepBlockerId=null;
 const pickedBatches = new Map();
 const name = '纸页阅读器';
 const testing = !app.isPackaged && process.env.ZHIYE_TEST === '1';
@@ -397,6 +398,19 @@ function handlers() {
         ttsRequests.clear();
       }
     },
+    ttsPowerSave: active => {
+      if (active) {
+        if (ttsSleepBlockerId === null || !powerSaveBlocker.isStarted(ttsSleepBlockerId)) {
+          ttsSleepBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+        }
+        return true;
+      }
+      if (ttsSleepBlockerId !== null && powerSaveBlocker.isStarted(ttsSleepBlockerId)) {
+        powerSaveBlocker.stop(ttsSleepBlockerId);
+      }
+      ttsSleepBlockerId = null;
+      return false;
+    },
     search: (book, term) => library.find(book, term),
     marks: book => library.marks(book),
     addMark: (book, chapter, paragraph, note, quote) => library.addMark(book, chapter, paragraph, note, quote),
@@ -519,5 +533,7 @@ app.on('will-quit',()=>{
   onlinePreviews.clear();
   for(const controller of ttsRequests.values())controller.abort();
   ttsRequests.clear();
+  if(ttsSleepBlockerId!==null&&powerSaveBlocker.isStarted(ttsSleepBlockerId))powerSaveBlocker.stop(ttsSleepBlockerId);
+  ttsSleepBlockerId=null;
   clearInterval(autoTimer);clearTimeout(closeTimer);downloads?.close();library?.close();library=null;
 });

@@ -76,10 +76,11 @@ async function run() {
   try {
     await launch();
 
-    // 导入一本包含 3 章短正文的 TXT 图书用于听书测试
+    // 导入一本包含 3 章短正文（含纯符号分隔行与读音词）的 TXT 图书用于听书测试
     const sampleTxt = [
       '第1章 初见',
-      '第一段测试正文，用于验证听书高亮和朗读控制。',
+      '---------',
+      '第一段测试正文，尉迟登场用于验证听书高亮和朗读控制。',
       '第二段测试正文，继续向前推进。',
       '第三段测试正文，用于验证右键从此处开始听。',
       '',
@@ -109,7 +110,8 @@ async function run() {
     await page.getByRole('button', { name: '朗读', exact: true }).click();
     const bar = page.getByRole('region', { name: '听书控制栏' });
     await bar.waitFor({ state: 'visible' });
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '0', '第1段高亮');
+    // 第 0 段是纯符号分隔线，应自动跳过并高亮第 1 段
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '跳过符号行并高亮第2段');
     assert.match((await page.evaluate(() => window.__spoken))[0], /第一段测试正文/u);
 
     // 暂停与继续
@@ -120,14 +122,14 @@ async function run() {
 
     // 下一段 / 上一段
     await bar.getByRole('button', { name: '下一段', exact: true }).click();
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '切到第2段');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '2', '切到第3段');
     await bar.getByRole('button', { name: '上一段', exact: true }).click();
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '0', '切回第1段');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '切回第2段');
 
-    // 右键第 3 段选择「从这里开始听」
-    await page.locator('p[data-paragraph="2"]').click({ button: 'right' });
+    // 右键最后一段选择「从这里开始听」
+    await page.locator('p[data-paragraph="3"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '从这里开始听', exact: true }).click();
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '2', '右键从第3段开始听');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '3', '右键从第4段开始听');
 
     // 切换语速并截图验收控制栏与段落高亮
     await bar.getByRole('button', { name: '切换语速', exact: true }).click();
@@ -139,8 +141,11 @@ async function run() {
     await ttsPanel.waitFor({ state: 'visible' });
     await page.screenshot({ path: join(outputs, 'audiobook-reader.png') });
     await ttsPanel.getByLabel('语音引擎').selectOption('custom');
+    await ttsPanel.getByRole('button', { name: 'Kokoro-FastAPI', exact: true }).click();
+    assert.equal(await ttsPanel.getByLabel('TTS 模型名').inputValue(), 'kokoro');
     await ttsPanel.getByLabel('自定义 TTS 接口地址').fill(ttsUrl);
     await ttsPanel.getByLabel('TTS 音色标识').fill('zh-test-voice');
+    await ttsPanel.getByLabel('读音替换词表').fill('尉迟=郁迟');
 
     const beforeTestHits = ttsHits.length;
     await ttsPanel.getByRole('button', { name: '试听当前语音', exact: true }).click();
@@ -150,15 +155,20 @@ async function run() {
     assert.match(lastTestBody.input, /纸页阅读器听书功能/u);
     console.log('PASS 听书控制栏、高亮、右键从此处听与自定义 HTTP TTS 试听');
 
-    // 3. 验证自定义 HTTP TTS 播完第 1 章最后一段后自动连播第 2 章
-    await page.locator('p[data-paragraph="2"]').click({ button: 'right' });
+    // 3. 验证自定义 HTTP TTS 读音替换生效，且播完第 1 章最后一段后自动连播第 2 章
+    await page.locator('p[data-paragraph="1"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '从这里开始听', exact: true }).click();
+    await waitFor(
+      async () => ttsHits.some(hit => hit.body.includes('郁迟登场')),
+      '读音替换词表生效（尉迟->郁迟）',
+      80
+    );
     await waitFor(
       async () => (await page.locator('.reader-article h1').innerText()).includes('第2章 远行'),
       '自动连播进入第2章',
       100
     );
-    console.log('PASS 听书自动连播下一章');
+    console.log('PASS 听书读音替换、跳过符号行与自动连播下一章');
 
     // 4. 设置定时关闭为「播完本章」，播完第 2 章后自动停止，不进入第 3 章
     await ttsPanel.getByLabel('定时关闭选项').selectOption('chapter');

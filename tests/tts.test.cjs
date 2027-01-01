@@ -198,3 +198,19 @@ test('自定义 HTTP / OpenAI 兼容 TTS：POST、模板、GET 与错误拦截',
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('听书文本处理：纯符号行跳过、读音替换与长段按句切分', async () => {
+  const { parsePronunciationRules, cleanTextForSpeech, splitSpeechChunks } = await import('../shared/tts-text.mjs');
+  const rules = parsePronunciationRules('# 注释\n尉迟=郁迟\n重来=崇来\n无效行\n');
+  assert.deepEqual(rules, [{ from: '尉迟', to: '郁迟' }, { from: '重来', to: '崇来' }]);
+
+  assert.equal(cleanTextForSpeech('---------', rules), '');
+  assert.equal(cleanTextForSpeech('★★★===★★★', rules), '');
+  assert.equal(cleanTextForSpeech('尉迟将军决定重来一次。******', rules), '郁迟将军决定崇来一次。');
+
+  const longText = '第一句很长的故事开始了，讲述雨夜里的书店。'.repeat(12);
+  const chunks = splitSpeechChunks(longText, 120);
+  assert.ok(chunks.length >= 2);
+  assert.ok(chunks.every(chunk => chunk.length <= 120));
+  assert.equal(chunks.join(''), longText);
+});

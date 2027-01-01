@@ -32,6 +32,8 @@ export type TtsSettings = {
   volume: number;
   autoNextChapter: boolean;
   autoFallback: boolean;
+  preventSleep: boolean;
+  pronunciationRules: string;
   customUrl: string;
   customFormat: TtsCustomFormat;
   customApiKey: string;
@@ -131,6 +133,7 @@ interface ReaderApi {
   ttsVoices(): Promise<TtsVoice[]>;
   ttsSynthesize(text: string, override?: Partial<TtsSettings>, requestId?: string): Promise<TtsAudio>;
   ttsCancel(requestId?: string): Promise<void>;
+  ttsPowerSave(active: boolean): Promise<boolean>;
   search(book: string, term: string): Promise<Match[]>;
   marks(book: string): Promise<Mark[]>;
   addMark(book: string, chapter: string, paragraph: number, note: string,quote?:string): Promise<Mark[]>;
@@ -167,6 +170,8 @@ export const defaultTtsSettings: TtsSettings = {
   volume: 1,
   autoNextChapter: true,
   autoFallback: true,
+  preventSleep: true,
+  pronunciationRules: '',
   customUrl: '',
   customFormat: 'openai',
   customApiKey: '',

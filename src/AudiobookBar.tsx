@@ -7,6 +7,45 @@ export type SleepOption = 'off' | '15' | '30' | '60' | 'chapter';
 const SPEED_STEPS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const SLEEP_CYCLE: SleepOption[] = ['off', '15', '30', '60', 'chapter'];
 
+const CUSTOM_TTS_PRESETS: { name: string; patch: Partial<TtsSettings> }[] = [
+  {
+    name: 'OpenAI',
+    patch: { customFormat: 'openai', customUrl: 'https://api.openai.com/v1/audio/speech', customModel: 'tts-1', customVoice: 'alloy' }
+  },
+  {
+    name: 'Kokoro-FastAPI',
+    patch: { customFormat: 'openai', customUrl: 'http://127.0.0.1:8880/v1/audio/speech', customModel: 'kokoro', customVoice: 'zf_xiaoxiao' }
+  },
+  {
+    name: 'Fish Speech',
+    patch: {
+      customFormat: 'generic-post',
+      customUrl: 'http://127.0.0.1:8080/v1/tts',
+      customModel: 'fish-speech',
+      customVoice: 'default',
+      customBody: '{\n  "text": {{text}},\n  "format": "mp3"\n}'
+    }
+  },
+  {
+    name: 'CosyVoice',
+    patch: {
+      customFormat: 'generic-post',
+      customUrl: 'http://127.0.0.1:9880/tts',
+      customModel: 'cosyvoice',
+      customVoice: '中文女',
+      customBody: '{\n  "text": {{text}},\n  "speaker": "{{voice}}",\n  "speed": {{rate}}\n}'
+    }
+  },
+  {
+    name: 'MultiTTS (GET)',
+    patch: {
+      customFormat: 'generic-get',
+      customUrl: 'http://127.0.0.1:8774/forward?text={{text}}&speed={{rate}}',
+      customVoice: 'default'
+    }
+  }
+];
+
 export function formatCountdown(seconds: number) {
   const safe = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(safe / 60);
@@ -152,6 +191,13 @@ export function TtsSettingsPanel({ value, voices, sleepOption, sleepRemaining, o
     </label>}
 
     {value.engine === 'custom' && <div className="tts-custom-box">
+      <div className="field-group">
+        <span className="field-title">常用接口一键预设</span>
+        <div className="tts-presets">
+          {CUSTOM_TTS_PRESETS.map(preset => <button key={preset.name} type="button" className="secondary tts-preset-btn"
+            onClick={() => onChange({ ...value, ...preset.patch })}>{preset.name}</button>)}
+        </div>
+      </div>
       <label className="field-group">接口格式
         <select aria-label="自定义接口格式" value={value.customFormat} onChange={event => onChange({ ...value, customFormat: event.target.value as TtsCustomFormat })}>
           <option value="openai">OpenAI 兼容（/v1/audio/speech）</option>
@@ -210,6 +256,17 @@ export function TtsSettingsPanel({ value, voices, sleepOption, sleepRemaining, o
     <label className="check">
       <input type="checkbox" checked={value.autoNextChapter} onChange={event => onChange({ ...value, autoNextChapter: event.target.checked })}/>
       读完本章自动连播下一章
+    </label>
+
+    <label className="check">
+      <input type="checkbox" checked={value.preventSleep} onChange={event => onChange({ ...value, preventSleep: event.target.checked })}/>
+      听书时防止电脑自动休眠
+    </label>
+
+    <label className="field-group">读音替换词表（仅朗读生效）
+      <textarea rows={3} aria-label="读音替换词表" placeholder={'每行一条：原词=替换读音\n例如：尉迟=郁迟'}
+        value={value.pronunciationRules} onChange={event => onChange({ ...value, pronunciationRules: event.target.value })}/>
+      <small className="background-hint">用于修正多音字或人名读音，不改变正文显示；纯符号分隔行会自动跳过。</small>
     </label>
 
     <label className="field-group">定时关闭
