@@ -88,6 +88,7 @@ async function run() {
   await shown(page.getByText('已选 50 个',{exact:true}));
   await buttons('删除选中').click();
   await buttons('确认删除',modal('删除书源')).click();
+  await shown(page.getByText('已删除 50 个书源',{exact:true}));
   await shown(buttons('删除 套装 50'));
   assert.equal(await page.locator('.source-row').count(),1);
   await buttons('删除 套装 50').click();
