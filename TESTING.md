@@ -1,5 +1,13 @@
 # 纸页阅读器验收记录
 
+## 1.8.0 后续开发 · 第三轮自检修复听书缓存键完整性、预取取消竞态与试听叠音
+
+- 版本与构建：基于 1.8.0 的本地开发源码（分支 `feat/wheel-next-and-tts-timeline`）。
+- 修改时间：2027-01-02 19:13 至 19:14；核验时间：2027-01-02 19:14（北京时间）。
+- 修改内容：将 `seg.text` 纳入整章听书音频缓存键，避免切换简繁或修改正文净化规则后误命中旧文本缓存；抽取 `cancelTtsPrefetch` 在取消主进程 `'prefetch'` 请求时立即清除对应 `ttsInflight` 记录，消除毫秒级回跳拿到即将中止 Promise 的竞态；抽取 `stopTtsTestAudio` 在开始／恢复正文听书时自动停止仍在播放的语音试听，避免叠音。
+- 核验方式与结果：`npm.cmd run check`（56 项单元测试、类型检查、Vite 构建与仓库检查）、`node tests/audiobook.cjs`、`node tests/shelf-preview.cjs`、`npm.cmd run test:desktop`（24 组桌面流程）全部通过。
+- 发布范围与证据：仅本地开发提交，未推送、合并或发布。测试使用独立临时书库。
+
 ## 1.8.0 后续开发 · 第二轮自检修复后台听书清理／进度同步与进度条键盘步进
 
 - 版本与构建：基于 1.8.0 的本地开发源码（分支 `feat/wheel-next-and-tts-timeline`）。
