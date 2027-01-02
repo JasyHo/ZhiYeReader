@@ -31,6 +31,7 @@ const ttsDefaults = Object.freeze({
   rate: 1,
   volume: 1,
   autoNextChapter: true,
+  speakChapterTitle: true,
   autoFallback: true,
   preventSleep: true,
   pronunciationRules: '',
@@ -52,6 +53,7 @@ function validTtsSettings(value = {}) {
   if (Number.isFinite(src.rate)) result.rate = Math.round(Math.max(0.5, Math.min(2, Number(src.rate))) * 100) / 100;
   if (Number.isFinite(src.volume)) result.volume = Math.round(Math.max(0.1, Math.min(1, Number(src.volume))) * 100) / 100;
   if (typeof src.autoNextChapter === 'boolean') result.autoNextChapter = src.autoNextChapter;
+  if (typeof src.speakChapterTitle === 'boolean') result.speakChapterTitle = src.speakChapterTitle;
   if (typeof src.autoFallback === 'boolean') result.autoFallback = src.autoFallback;
   if (typeof src.preventSleep === 'boolean') result.preventSleep = src.preventSleep;
   if (typeof src.pronunciationRules === 'string') result.pronunciationRules = src.pronunciationRules.slice(0, 8000);
@@ -270,11 +272,15 @@ async function synthesizeCustom(text, settings, options = {}) {
     }
     if (settings.customFormat === 'generic-post') {
       const template = settings.customBody || DEFAULT_CUSTOM_BODY;
+      const encodedText = JSON.stringify(text);
+      const safeVoice = String(settings.customVoice || '').replace(/["\\]/gu, '');
+      const safeRate = String(settings.rate || 1);
+      const safeModel = String(settings.customModel || '').replace(/["\\]/gu, '');
       init.body = template
-        .replace(/\{\{text\}\}/gu, JSON.stringify(text))
-        .replace(/\{\{voice\}\}/gu, String(settings.customVoice || '').replace(/["\\]/gu, ''))
-        .replace(/\{\{rate\}\}/gu, String(settings.rate || 1))
-        .replace(/\{\{model\}\}/gu, String(settings.customModel || '').replace(/["\\]/gu, ''));
+        .replace(/\{\{text\}\}/gu, () => encodedText)
+        .replace(/\{\{voice\}\}/gu, () => safeVoice)
+        .replace(/\{\{rate\}\}/gu, () => safeRate)
+        .replace(/\{\{model\}\}/gu, () => safeModel);
     } else {
       init.body = JSON.stringify({
         model: settings.customModel || 'tts-1',

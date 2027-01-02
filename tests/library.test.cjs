@@ -255,6 +255,12 @@ test('书单：一本书加入多个书单、重命名、删除保留书籍、�
   assert.equal(database.detail(id).book.title,'雨停之前');
   assert.equal(database.getStyle(id).style.scrollSpeed,32);
   assert.equal(validStyle({scrollSpeed:999}).scrollSpeed,120);
+  assert.equal(validStyle({}).autoScrollNextChapter,false);
+  assert.equal(validStyle({autoScrollNextChapter:true}).autoScrollNextChapter,true);
+  assert.equal(validStyle({}).backgroundTone,'light');
+  assert.equal(validStyle({backgroundTone:'dark'}).backgroundTone,'dark');
+  assert.equal(validStyle({backgroundTone:'invalid'}).backgroundTone,'light');
+  assert.equal(validStyle({cleanupRules:'水印='}).cleanupRules,'水印=');
 });
 
 test('本地批量导入：仅选 TXT/EPUB，逐本解析、识别重复内容与损坏文件',async t=>{
@@ -548,4 +554,92 @@ test('追更角标：刷新新增章节累计计数、记录首新章并在阅�
   database.saveProgress(id, afterRefresh.chapters[2].id, { paragraph: 0, offset: 0, percent: 10 });
   assert.equal(database.detail(id).book.new_chapters, 0);
   assert.equal(database.detail(id).book.first_new_chapter_id, null);
+
+  // 再次刷新生成追更角标后删书，不应残留孤儿 update-badge 设置项
+  database.refresh(id, {
+    key: url, title: '追更测试', author: '作者', categories: '', description: '',
+    source: 'web', url,
+    chapters: [
+      { key: url + '1', title: '第一章', url: url + '1' },
+      { key: url + '2', title: '第二章', url: url + '2' },
+      { key: url + '3', title: '第三章', url: url + '3' },
+      { key: url + '4', title: '第四章', url: url + '4' },
+      { key: url + '5', title: '第五章', url: url + '5', paragraphs: ['新章五'] }
+    ]
+  });
+  assert.equal(database.detail(id).book.new_chapters, 1);
+  database.deleteBook(id);
+  assert.equal(database.getSetting('update-badge:' + id, null), null);
+});
+
+test('多色划线与书签：区分类型、编辑笔记改色、导出 Markdown 及旧库旧备份迁移兼容', t => {
+  const { database, path } = testDatabase(t);
+  const { id } = database.add(sampleBook());
+  const chapters = database.detail(id).chapters;
+
+  // 空书签导出应抛出友好提示
+  assert.throws(() => database.formatMarksMarkdown(id), /还没有可导出/u);
+
+  // 普通书签默认 kind='bookmark'、color='amber'
+  let list = database.addMark(id, chapters[0].id, 1, '开篇留记');
+  const bookmark = list[0];
+  assert.equal(bookmark.kind, 'bookmark');
+  assert.equal(bookmark.color, 'amber');
+
+  // 带选中摘录未传 kind 时自动识别为 highlight；支持四色与无效色回退
+  list = database.addMark(id, chapters[1].id, 0, '喜欢这一句', '雨声', 'mint', 'highlight');
+  const highlight = list.find(m => m.quote === '雨声');
+  assert.equal(highlight.kind, 'highlight');
+  assert.equal(highlight.color, 'mint');
+
+  list = database.addMark(id, chapters[0].id, 2, '', '窗台', 'invalid-color');
+  const fallbackHl = list.find(m => m.quote === '窗台');
+  assert.equal(fallbackHl.kind, 'highlight');
+  assert.equal(fallbackHl.color, 'amber');
+
+  // updateMark 支持修改笔记与颜色，并拦截不存在条目
+  list = database.updateMark(id, highlight.id, { note: '修改后的想法', color: 'rose' });
+  const updated = list.find(m => m.id === highlight.id);
+  assert.equal(updated.note, '修改后的想法');
+  assert.equal(updated.color, 'rose');
+  list = database.updateMark(id, highlight.id, { color: 'underline' });
+  assert.equal(list.find(m => m.id === highlight.id).color, 'underline');
+  assert.throws(() => database.updateMark(id, 'nonexistent', { note: 'x' }), /已不存在/u);
+
+  // formatMarksMarkdown 按章节顺序与段落顺序导出
+  const md = database.formatMarksMarkdown(id);
+  assert.match(md, /^# 《雨停之前》读书笔记/u);
+  assert.match(md, /共 3 条记录（2 条划线，1 条书签）/u);
+  assert.match(md, /> 窗台/u);
+  assert.match(md, /> 雨声\n\n修改后的想法/u);
+  assert.match(md, /- \*\*书签\*\*（第 2 段）/u);
+  assert.ok(md.indexOf('## ' + chapters[0].title) < md.indexOf('## ' + chapters[1].title));
+
+  // 新备份恢复保留 color/kind
+  const freshBackup = database.backup();
+  database.run('DELETE FROM marks');
+  database.restore(freshBackup);
+  const restored = database.marks(id);
+  assert.equal(restored.find(m => m.id === highlight.id).color, 'underline');
+  assert.equal(restored.find(m => m.id === highlight.id).kind, 'highlight');
+  assert.equal(restored.find(m => m.id === bookmark.id).kind, 'bookmark');
+
+  // 兼容旧版备份（marks 缺少 color/kind 字段）与旧 SQLite 表自动迁移
+  const legacyBackup = structuredClone(freshBackup);
+  for (const row of legacyBackup.tables.marks) {
+    delete row.color;
+    delete row.kind;
+  }
+  database.restore(legacyBackup);
+  assert.ok(database.marks(id).every(m => m.color === 'amber' && m.kind === 'bookmark'));
+
+  database.db.exec('ALTER TABLE marks DROP COLUMN color; ALTER TABLE marks DROP COLUMN kind');
+  const migrated = new Library(path);
+  try {
+    const afterMigrate = migrated.marks(id);
+    assert.equal(afterMigrate.length, 3);
+    assert.ok(afterMigrate.every(m => m.color === 'amber' && m.kind === 'bookmark'));
+  } finally {
+    migrated.close();
+  }
 });

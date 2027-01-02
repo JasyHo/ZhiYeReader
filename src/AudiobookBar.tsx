@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, Pause, Play, Settings2, SkipBack, SkipForward, Square, Volume2 } from 'lucide-react';
+import { Clock, Maximize2, Minimize2, Pause, Play, Settings2, SkipBack, SkipForward, Square, Volume2 } from 'lucide-react';
 import { api, defaultTtsSettings, errorText, type TtsCustomFormat, type TtsEngine, type TtsSettings, type TtsVoice } from './types';
 
 export type SleepOption = 'off' | '15' | '30' | '60' | 'chapter';
@@ -58,11 +58,15 @@ type BarProps = {
   loading: boolean;
   paragraph: number | null;
   totalParagraphs: number;
+  canPrev?: boolean;
+  canNext?: boolean;
   note: string;
   rate: number;
   sleepOption: SleepOption;
   sleepRemaining: number;
   settingsOpen: boolean;
+  compact?: boolean;
+  onToggleCompact?: () => void;
   onTogglePause: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -73,10 +77,12 @@ type BarProps = {
 };
 
 export function AudiobookBar({
-  paused, loading, paragraph, totalParagraphs, note, rate,
-  sleepOption, sleepRemaining, settingsOpen,
+  paused, loading, paragraph, totalParagraphs, canPrev, canNext, note, rate,
+  sleepOption, sleepRemaining, settingsOpen, compact = false, onToggleCompact,
   onTogglePause, onPrev, onNext, onChangeRate, onCycleSleep, onToggleSettings, onStop
 }: BarProps) {
+  const prevEnabled = canPrev ?? (paragraph !== null && paragraph > 0);
+  const nextEnabled = canNext ?? (paragraph !== null && paragraph + 1 < totalParagraphs);
   const nextSpeed = () => {
     const idx = SPEED_STEPS.findIndex(v => v > rate + 0.01);
     onChangeRate(SPEED_STEPS[idx >= 0 ? idx : 0]);
@@ -87,13 +93,27 @@ export function AudiobookBar({
       ? '本章完'
       : formatCountdown(sleepRemaining);
 
+  if (compact) {
+    return <div className="audiobook-bar compact" role="region" aria-label="听书控制栏">
+      <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
+        {paused ? <Play size={15}/> : <Pause size={15}/>}
+      </button>
+      <span className="audiobook-compact-label" role="status">
+        {loading ? '合成中…' : paused ? '已暂停' : paragraph !== null && totalParagraphs > 0 ? `${paragraph + 1}/${totalParagraphs}` : '听书中'}
+      </span>
+      <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
+      {onToggleCompact && <button className="icon" type="button" aria-label="展开听书控制栏" title="展开听书控制栏" onClick={onToggleCompact}><Maximize2 size={14}/></button>}
+      <button className="icon" type="button" aria-label="结束听书" title="停止并关闭听书" onClick={onStop}><Square size={14}/></button>
+    </div>;
+  }
+
   return <div className="audiobook-bar" role="region" aria-label="听书控制栏">
     <div className="audiobook-controls">
-      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={paragraph === null || paragraph <= 0} onClick={onPrev}><SkipBack size={17}/></button>
+      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={17}/></button>
       <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
         {paused ? <Play size={16}/> : <Pause size={16}/>}
       </button>
-      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={paragraph === null || paragraph + 1 >= totalParagraphs} onClick={onNext}><SkipForward size={17}/></button>
+      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={17}/></button>
     </div>
     <div className="audiobook-status">
       <strong role="status">{loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}</strong>
@@ -108,7 +128,73 @@ export function AudiobookBar({
         <Clock size={14}/>{sleepLabel}
       </button>
       <button className="icon" type="button" aria-label="听书设置" title="听书设置" aria-pressed={settingsOpen} onClick={onToggleSettings}><Settings2 size={17}/></button>
+      {onToggleCompact && <button className="icon" type="button" aria-label="收起听书控制栏" title="收起为胶囊" onClick={onToggleCompact}><Minimize2 size={15}/></button>}
       <button className="icon" type="button" aria-label="结束听书" title="停止并关闭听书" onClick={onStop}><Square size={15}/></button>
+    </div>
+  </div>;
+}
+
+type MiniBarProps = {
+  bookTitle: string;
+  chapterTitle: string;
+  paused: boolean;
+  loading: boolean;
+  paragraph: number | null;
+  totalParagraphs: number;
+  canPrev?: boolean;
+  canNext?: boolean;
+  rate: number;
+  sleepOption: SleepOption;
+  sleepRemaining: number;
+  onTogglePause: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onChangeRate: (rate: number) => void;
+  onCycleSleep: () => void;
+  onReturn: () => void;
+  onStop: () => void;
+};
+
+export function MiniAudiobookBar({
+  bookTitle, chapterTitle, paused, loading, paragraph, totalParagraphs, canPrev, canNext,
+  rate, sleepOption, sleepRemaining,
+  onTogglePause, onPrev, onNext, onChangeRate, onCycleSleep, onReturn, onStop
+}: MiniBarProps) {
+  const prevEnabled = canPrev ?? (paragraph !== null && paragraph > 0);
+  const nextEnabled = canNext ?? (paragraph !== null && paragraph + 1 < totalParagraphs);
+  const nextSpeed = () => {
+    const idx = SPEED_STEPS.findIndex(v => v > rate + 0.01);
+    onChangeRate(SPEED_STEPS[idx >= 0 ? idx : 0]);
+  };
+  const sleepLabel = sleepOption === 'off'
+    ? '定时'
+    : sleepOption === 'chapter'
+      ? '本章完'
+      : formatCountdown(sleepRemaining);
+
+  return <div className="mini-audiobook-bar" role="region" aria-label="后台听书播放条">
+    <div className="mini-audiobook-controls">
+      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={15}/></button>
+      <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
+        {paused ? <Play size={15}/> : <Pause size={15}/>}
+      </button>
+      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={15}/></button>
+    </div>
+    <button type="button" className="mini-audiobook-info" title="回到阅读页" onClick={onReturn}>
+      <b>{bookTitle}</b>
+      <small>
+        {loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}
+        {chapterTitle ? ' · ' + chapterTitle : ''}
+        {paragraph !== null && totalParagraphs > 0 ? ` · 第 ${paragraph + 1}/${totalParagraphs} 段` : ''}
+      </small>
+    </button>
+    <div className="mini-audiobook-actions">
+      <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
+      <button className="secondary audiobook-chip" type="button" aria-label="定时关闭" title="点击切换定时关闭" aria-pressed={sleepOption !== 'off'} onClick={onCycleSleep}>
+        <Clock size={13}/>{sleepLabel}
+      </button>
+      <button type="button" className="secondary" onClick={onReturn}>回到阅读</button>
+      <button type="button" className="icon" aria-label="结束后台听书" title="停止并关闭听书" onClick={onStop}><Square size={14}/></button>
     </div>
   </div>;
 }
@@ -256,6 +342,11 @@ export function TtsSettingsPanel({ value, voices, sleepOption, sleepRemaining, o
     <label className="check">
       <input type="checkbox" checked={value.autoNextChapter} onChange={event => onChange({ ...value, autoNextChapter: event.target.checked })}/>
       读完本章自动连播下一章
+    </label>
+
+    <label className="check">
+      <input type="checkbox" checked={value.speakChapterTitle} onChange={event => onChange({ ...value, speakChapterTitle: event.target.checked })}/>
+      连播换章时朗读章节标题
     </label>
 
     <label className="check">

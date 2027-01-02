@@ -81,6 +81,7 @@ async function run() {
       '第1章 初见',
       '---------',
       '第一段测试正文，尉迟登场用于验证听书高亮和朗读控制。',
+      '***',
       '第二段测试正文，继续向前推进。',
       '第三段测试正文，用于验证右键从此处开始听。',
       '',
@@ -110,8 +111,9 @@ async function run() {
     await page.getByRole('button', { name: '朗读', exact: true }).click();
     const bar = page.getByRole('region', { name: '听书控制栏' });
     await bar.waitFor({ state: 'visible' });
-    // 第 0 段是纯符号分隔线，应自动跳过并高亮第 1 段
+    // 第 0 段是纯符号分隔线，应自动跳过并高亮第 1 段，且此时「上一段」按钮应禁用
     await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '跳过符号行并高亮第2段');
+    assert.equal(await bar.getByRole('button', { name: '上一段', exact: true }).isDisabled(), true);
     assert.match((await page.evaluate(() => window.__spoken))[0], /第一段测试正文/u);
 
     // 暂停与继续
@@ -120,26 +122,30 @@ async function run() {
     await bar.getByRole('button', { name: '继续听书', exact: true }).click();
     await bar.getByRole('button', { name: '暂停听书', exact: true }).waitFor({ state: 'visible' });
 
-    // 下一段 / 上一段
+    // 下一段 / 上一段应双向跳过纯符号分隔行（第 2 段为 ***）
     await bar.getByRole('button', { name: '下一段', exact: true }).click();
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '2', '切到第3段');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '3', '跳过分隔行切到第4段');
     await bar.getByRole('button', { name: '上一段', exact: true }).click();
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '切回第2段');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '跳过分隔行切回第2段');
 
     // 右键最后一段选择「从这里开始听」
-    await page.locator('p[data-paragraph="3"]').click({ button: 'right' });
+    await page.locator('p[data-paragraph="4"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '从这里开始听', exact: true }).click();
-    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '3', '右键从第4段开始听');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '4', '右键从第5段开始听');
 
     // 切换语速并截图验收控制栏与段落高亮
     await bar.getByRole('button', { name: '切换语速', exact: true }).click();
     assert.match(await bar.getByRole('button', { name: '切换语速', exact: true }).innerText(), /1\.25x/u);
 
-    // 2. 打开听书设置，配置自定义 OpenAI 兼容 TTS 并试听 + 自动连播下一章
+    // 2. 打开听书设置，先验证系统语音听书时试听会自动暂停听书（不卡死）
     await bar.getByRole('button', { name: '听书设置', exact: true }).click();
     const ttsPanel = page.getByRole('complementary', { name: '听书设置面板' });
     await ttsPanel.waitFor({ state: 'visible' });
     await page.screenshot({ path: join(outputs, 'audiobook-reader.png') });
+    await ttsPanel.getByRole('button', { name: '试听当前语音', exact: true }).click();
+    await bar.getByRole('button', { name: '继续听书', exact: true }).waitFor({ state: 'visible' });
+
+    // 配置自定义 OpenAI 兼容 TTS 并试听 + 自动连播下一章
     await ttsPanel.getByLabel('语音引擎').selectOption('custom');
     await ttsPanel.getByRole('button', { name: 'Kokoro-FastAPI', exact: true }).click();
     assert.equal(await ttsPanel.getByLabel('TTS 模型名').inputValue(), 'kokoro');
@@ -168,7 +174,12 @@ async function run() {
       '自动连播进入第2章',
       100
     );
-    console.log('PASS 听书读音替换、跳过符号行与自动连播下一章');
+    await waitFor(
+      async () => ttsHits.some(hit => hit.body.includes('第2章 远行')),
+      '连播换章自动播报章节标题',
+      60
+    );
+    console.log('PASS 听书读音替换、跳过符号行、换章播报标题与自动连播下一章');
 
     // 4. 设置定时关闭为「播完本章」，播完第 2 章后自动停止，不进入第 3 章
     await ttsPanel.getByLabel('定时关闭选项').selectOption('chapter');
@@ -176,15 +187,23 @@ async function run() {
     assert.match(await page.locator('.reader-article h1').innerText(), /第2章 远行/u);
     console.log('PASS 定时关闭（播完本章）自动停止');
 
-    // 5. 切换为 Edge 语音（测试环境无外网），验证自动回退到系统语音
+    // 5. 切换为 Edge 语音（测试环境无外网），验证自动回退系统语音、离开阅读页后台迷你条续播及结束重置定时
     await ttsPanel.getByLabel('语音引擎').selectOption('edge');
     await page.evaluate(() => { window.__spoken = []; });
     await page.getByRole('button', { name: '朗读', exact: true }).click();
     await bar.waitFor({ state: 'visible' });
     await waitFor(async () => (await page.evaluate(() => window.__spoken.length)) > 0, 'Edge 失败自动回退系统语音');
     assert.match(await bar.innerText(), /已自动回退/u);
+    await page.getByRole('button', { name: '返回书架', exact: true }).click();
+    const miniBar = page.getByRole('region', { name: '后台听书播放条' });
+    await miniBar.waitFor({ state: 'visible' });
+    assert.match(await miniBar.innerText(), /听书测试/u);
+    await miniBar.getByRole('button', { name: '回到阅读', exact: true }).click();
+    await bar.waitFor({ state: 'visible' });
+    await ttsPanel.getByLabel('定时关闭选项').selectOption('15');
     await bar.getByRole('button', { name: '结束听书', exact: true }).click();
-    console.log('PASS Edge 离线自动回退系统语音');
+    assert.equal(await ttsPanel.getByLabel('定时关闭选项').inputValue(), 'off');
+    console.log('PASS Edge 离线自动回退、后台迷你条续播与结束重置定时');
 
     // 6. 重启验证听书设置持久化
     await ttsPanel.getByLabel('语音引擎').selectOption('custom');

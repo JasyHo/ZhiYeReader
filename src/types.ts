@@ -18,8 +18,8 @@ export type Style = {
   size:number; line:number; gap:number; indent:boolean; width:number;
   titleSize:number; titleTop:number; titleAlign:'left'|'center'|'right'; topSize:number;
   letterSpacing:number; metadataVisible:boolean;
-  theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number;
-  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; preloadCount:number;
+  theme:Theme; backgroundImage:string; backgroundFit:'cover'|'contain'|'tile'; backgroundOpacity:number; backgroundTone:'light'|'dark';
+  mode:'scroll'|'page'; script:ReadingScript; scrollSpeed:number; autoScrollNextChapter:boolean; preloadCount:number; cleanupRules:string;
 };
 export type TtsEngine = 'edge' | 'system' | 'custom';
 export type TtsCustomFormat = 'openai' | 'generic-post' | 'generic-get';
@@ -31,6 +31,7 @@ export type TtsSettings = {
   rate: number;
   volume: number;
   autoNextChapter: boolean;
+  speakChapterTitle: boolean;
   autoFallback: boolean;
   preventSleep: boolean;
   pronunciationRules: string;
@@ -57,7 +58,9 @@ export type EditionComparison = {
 export type ReadChapter = { id: string; title: string; paragraphs: string[] | null; state: Chapter['state']; word_count: number | null; updated_at: string };
 export type Preview = { token: string; title: string; author: string; source: Book['source']; url: string; description: string; warning: string; chapters: string[]; sample: string[]; generatedSource: {name:string;searchable:boolean}|null };
 export type OnlineBook = { title: string; author: string; category: string; url: string };
-export type Mark = { id: string; chapter_id: string; paragraph: number; title: string; quote: string; note: string };
+export type MarkColor = 'amber' | 'mint' | 'rose' | 'underline';
+export type MarkKind = 'bookmark' | 'highlight';
+export type Mark = { id: string; chapter_id: string; paragraph: number; title: string; quote: string; note: string; color: MarkColor; kind: MarkKind; created?: number };
 export type Match = { chapterId: string; title: string; paragraph: number; offset: number; text: string };
 export type JobAction = 'pause' | 'resume' | 'retry' | 'clear';
 export type Job = { chapter_id: string; book_id: string; book_title: string; title: string; state: 'running' | 'queued' | 'paused' | 'failed' | 'done'; error: string };
@@ -136,7 +139,9 @@ interface ReaderApi {
   ttsPowerSave(active: boolean): Promise<boolean>;
   search(book: string, term: string): Promise<Match[]>;
   marks(book: string): Promise<Mark[]>;
-  addMark(book: string, chapter: string, paragraph: number, note: string,quote?:string): Promise<Mark[]>;
+  addMark(book: string, chapter: string, paragraph: number, note: string, quote?: string, color?: MarkColor, kind?: MarkKind): Promise<Mark[]>;
+  updateMark(book: string, mark: string, changes: { note?: string; color?: MarkColor }): Promise<Mark[]>;
+  exportMarks(book: string): Promise<string | null>;
   copyText(text:string):Promise<void>;
   deleteMark(book: string, mark: string): Promise<Mark[]>;
   readTime(book: string, seconds: number): Promise<void>;
@@ -147,7 +152,7 @@ interface ReaderApi {
   restoreAutomaticBackup(id:string):Promise<boolean>;
   exportBook(book: string, format: 'txt' | 'epub'): Promise<string | null>;
   openLink(url: string): Promise<void>;
-  fullscreen(): Promise<boolean>;
+  fullscreen(target?: boolean): Promise<boolean>;
   dataLocation(): Promise<string>;
   openDataLocation(): Promise<string>;
 }
@@ -159,8 +164,8 @@ export const defaultStyle:Style = {
   size:20, line:1.85, gap:0.8, indent:true, width:740,
   titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
   letterSpacing:0, metadataVisible:true,
-  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
-  mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72, backgroundTone:'light',
+  mode:'scroll', script:'original', scrollSpeed:32, autoScrollNextChapter:false, preloadCount:2, cleanupRules:''
 };
 export const defaultTtsSettings: TtsSettings = {
   engine: 'edge',
@@ -169,6 +174,7 @@ export const defaultTtsSettings: TtsSettings = {
   rate: 1,
   volume: 1,
   autoNextChapter: true,
+  speakChapterTitle: true,
   autoFallback: true,
   preventSleep: true,
   pronunciationRules: '',

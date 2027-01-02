@@ -13,11 +13,15 @@ const defaults = Object.freeze({
   size:20, line:1.85, gap:0.8, indent:true, width:740,
   titleSize:32.4, titleTop:48, titleAlign:'left', topSize:15,
   letterSpacing:0, metadataVisible:true,
-  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72,
-  mode:'scroll', script:'original', scrollSpeed:32, preloadCount:2
+  theme:'paper', backgroundImage:'', backgroundFit:'cover', backgroundOpacity:0.72, backgroundTone:'light',
+  mode:'scroll', script:'original', scrollSpeed:32, autoScrollNextChapter:false, preloadCount:2, cleanupRules:''
 });
 const themes = ['paper', 'white', 'green', 'night', 'custom'];
 const fonts = ['song', 'hei', 'kai', 'system', 'custom'];
+const markColors = ['amber', 'mint', 'rose', 'underline'];
+const markKinds = ['bookmark', 'highlight'];
+function validMarkColor(value) { return markColors.includes(value) ? value : 'amber'; }
+function validMarkKind(value) { return markKinds.includes(value) ? value : 'bookmark'; }
 const backupTableVersions={chapter_reads:2,collections:3,collection_books:3};
 const tabs = {
   books: ['id','origin','title','author','categories','description','source','url','created','updated','state','pinned'],
@@ -25,7 +29,7 @@ const tabs = {
   editions: ['book_id','url','label'],
   progress: ['book_id','chapter_id','paragraph','offset','percent','updated'],
   settings: ['key','value'],
-  marks: ['id','book_id','chapter_id','paragraph','quote','note','created'],
+  marks: ['id','book_id','chapter_id','paragraph','quote','note','created','color','kind'],
   jobs: ['chapter_id','state','error'],
   reading: ['book_id','seconds'],
   chapter_reads: ['chapter_id','read_at'],
@@ -50,10 +54,13 @@ function validStyle(value = {}) {
   if(result.font==='custom'&&!result.fontData)result.font='song';
   if(['left','center','right'].includes(value.titleAlign))result.titleAlign=value.titleAlign;
   if(['cover','contain','tile'].includes(value.backgroundFit))result.backgroundFit=value.backgroundFit;
+  if(['light','dark'].includes(value.backgroundTone))result.backgroundTone=value.backgroundTone;
   if(typeof value.metadataVisible==='boolean')result.metadataVisible=value.metadataVisible;
   if (value.mode === 'page') result.mode = 'page';
   if (['simplified','traditional'].includes(value.script)) result.script = value.script;
   if (typeof value.indent === 'boolean') result.indent = value.indent;
+  if (typeof value.autoScrollNextChapter === 'boolean') result.autoScrollNextChapter = value.autoScrollNextChapter;
+  if (typeof value.cleanupRules === 'string') result.cleanupRules = value.cleanupRules.slice(0, 8000);
   if (Number.isFinite(value.preloadCount)) result.preloadCount=Math.max(0,Math.min(3,Math.floor(value.preloadCount)));
   for (const [key,min,max] of [['size',14,36],['line',1.3,2.7],['gap',0,2],['width',420,1100],['scrollSpeed',12,120],['titleSize',18,64],['titleTop',0,160],['topSize',12,28],['letterSpacing',0,5],['backgroundOpacity',0,1]]) {
     if (Number.isFinite(value[key])) result[key] = Math.max(min, Math.min(max, value[key]));
@@ -72,7 +79,7 @@ class Library {
       'CREATE TABLE IF NOT EXISTS editions(book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, url TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(book_id,url));' +
       'CREATE TABLE IF NOT EXISTS progress(book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE, paragraph INTEGER NOT NULL, offset INTEGER NOT NULL, percent REAL NOT NULL, updated INTEGER NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);' +
-      'CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY NOT NULL,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,paragraph INTEGER NOT NULL,quote TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY NOT NULL,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,paragraph INTEGER NOT NULL,quote TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,color TEXT NOT NULL DEFAULT \'amber\',kind TEXT NOT NULL DEFAULT \'bookmark\');' +
       'CREATE TABLE IF NOT EXISTS jobs(chapter_id TEXT PRIMARY KEY NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT \'\');' +
       'CREATE TABLE IF NOT EXISTS reading(book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,seconds INTEGER NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS chapter_reads(chapter_id TEXT PRIMARY KEY NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,read_at INTEGER NOT NULL);' +
@@ -84,6 +91,9 @@ class Library {
     const columns=new Set(this.all('PRAGMA table_info(chapters)').map(column=>column.name));
     if(!columns.has('word_count'))this.db.exec('ALTER TABLE chapters ADD COLUMN word_count INTEGER');
     if(!columns.has('updated_at'))this.db.exec("ALTER TABLE chapters ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    const markColumns=new Set(this.all('PRAGMA table_info(marks)').map(column=>column.name));
+    if(!markColumns.has('color'))this.db.exec("ALTER TABLE marks ADD COLUMN color TEXT NOT NULL DEFAULT 'amber'");
+    if(!markColumns.has('kind'))this.db.exec("ALTER TABLE marks ADD COLUMN kind TEXT NOT NULL DEFAULT 'bookmark'");
     this.backfillChapterCounts();
   }
 
@@ -335,7 +345,7 @@ class Library {
     return this.transaction(()=>{
       const deleted=Number(this.run('DELETE FROM books WHERE id=?',id).changes);
       if(!deleted)return false;
-      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id,'edition-sources:'+id);
+      this.run('DELETE FROM settings WHERE key IN (?,?,?,?,?,?,?)','reader:'+id,'source-for-book:'+id,'cover-for-book:'+id,'sudu-catalog-complete:'+id,'off-shelf:'+id,'edition-sources:'+id,'update-badge:'+id);
       this.putSetting('reading-tabs',this.workspaceTabs());
       return true;
     });
@@ -505,16 +515,75 @@ class Library {
   }
 
   marks(book) {
-    return this.all('SELECT m.*,c.title FROM marks m JOIN chapters c ON c.id=m.chapter_id WHERE m.book_id=? ORDER BY m.created DESC', book);
+    return this.all('SELECT m.*,c.title FROM marks m JOIN chapters c ON c.id=m.chapter_id WHERE m.book_id=? ORDER BY m.created DESC', book)
+      .map(row => ({ ...row, color: validMarkColor(row.color), kind: validMarkKind(row.kind) }));
   }
 
-  addMark(book, chapter, paragraph, note, selectedQuote) {
+  addMark(book, chapter, paragraph, note, selectedQuote, color, kind) {
     const row = this.get('SELECT body FROM chapters WHERE id=? AND book_id=?', chapter, book);
     const body = row?.body && JSON.parse(row.body);
     if (!body?.[paragraph]) throw new Error('请在可读正文中添加书签。');
-    const quote=typeof selectedQuote==='string'&&selectedQuote.trim()?selectedQuote.trim().slice(0,500):body[paragraph].slice(0,180);
-    this.run('INSERT INTO marks VALUES(?,?,?,?,?,?,?)', randomUUID(), book, chapter, paragraph, quote, String(note || '').slice(0,1000), Date.now());
+    const hasSelectedQuote = typeof selectedQuote === 'string' && selectedQuote.trim().length > 0;
+    const quote = hasSelectedQuote ? selectedQuote.trim().slice(0, 500) : body[paragraph].slice(0, 180);
+    const resolvedKind = markKinds.includes(kind) ? kind : (hasSelectedQuote ? 'highlight' : 'bookmark');
+    const resolvedColor = validMarkColor(color);
+    this.run('INSERT INTO marks(id,book_id,chapter_id,paragraph,quote,note,created,color,kind) VALUES(?,?,?,?,?,?,?,?,?)',
+      randomUUID(), book, chapter, paragraph, quote, String(note || '').slice(0, 1000), Date.now(), resolvedColor, resolvedKind);
     return this.marks(book);
+  }
+
+  updateMark(book, id, changes = {}) {
+    const existing = this.get('SELECT * FROM marks WHERE book_id=? AND id=?', book, id);
+    if (!existing) throw new Error('这条书签或笔记已不存在。');
+    const nextNote = changes.note !== undefined ? String(changes.note || '').slice(0, 1000) : existing.note;
+    const nextColor = changes.color !== undefined ? validMarkColor(changes.color) : validMarkColor(existing.color);
+    this.run('UPDATE marks SET note=?,color=? WHERE book_id=? AND id=?', nextNote, nextColor, book, id);
+    return this.marks(book);
+  }
+
+  formatMarksMarkdown(bookId) {
+    const { book } = this.detail(bookId);
+    const rows = this.all(
+      'SELECT m.*,c.title,c.ordinal FROM marks m JOIN chapters c ON c.id=m.chapter_id WHERE m.book_id=? ORDER BY c.ordinal ASC,m.paragraph ASC,m.created ASC',
+      bookId
+    ).map(row => ({ ...row, color: validMarkColor(row.color), kind: validMarkKind(row.kind) }));
+    if (!rows.length) throw new Error('这本书还没有可导出的书签或笔记。');
+    const pad = n => String(n).padStart(2, '0');
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const highlights = rows.filter(r => r.kind === 'highlight').length;
+    const bookmarks = rows.length - highlights;
+    const lines = [
+      `# 《${book.title}》读书笔记`,
+      ''
+    ];
+    if (book.author) lines.push(`- 作者：${book.author}`);
+    lines.push(`- 导出时间：${stamp}`);
+    lines.push(`- 共 ${rows.length} 条记录（${highlights} 条划线，${bookmarks} 条书签）`);
+    lines.push('');
+    let currentChapter = null;
+    for (const item of rows) {
+      if (item.chapter_id !== currentChapter) {
+        currentChapter = item.chapter_id;
+        lines.push(`## ${item.title}`);
+        lines.push('');
+      }
+      const cleanQuote = String(item.quote || '').replace(/\r?\n+/gu, ' ').trim();
+      const cleanNote = String(item.note || '').trim();
+      if (item.kind === 'highlight') {
+        lines.push(`> ${cleanQuote}`);
+        lines.push('');
+        if (cleanNote) {
+          lines.push(cleanNote);
+          lines.push('');
+        }
+      } else {
+        lines.push(`- **书签**（第 ${item.paragraph + 1} 段）：${cleanQuote}`);
+        if (cleanNote) lines.push(`  - 笔记：${cleanNote}`);
+        lines.push('');
+      }
+    }
+    return lines.join('\n').trimEnd() + '\n';
   }
 
   clearDownloads(book) {
@@ -551,7 +620,13 @@ class Library {
           if (name === 'chapters' && row.body !== null &&
               !JSON.parse(row.body).every(line => typeof line === 'string')) throw new Error('备份中的正文格式无效。');
           if (name === 'settings') JSON.parse(row.value);
-          const values = columns.map(column => column==='word_count'?wordCount(row[column]):column==='updated_at'?updateTime(row[column]):row[column]);
+          const values = columns.map(column =>
+            column==='word_count' ? wordCount(row[column]) :
+            column==='updated_at' ? updateTime(row[column]) :
+            name==='marks' && column==='color' ? validMarkColor(row[column]) :
+            name==='marks' && column==='kind' ? validMarkKind(row[column]) :
+            row[column]
+          );
           if (name === 'jobs' && ['running','queued'].includes(row.state)) values[1] = 'paused';
           statement.run(...values);
         }

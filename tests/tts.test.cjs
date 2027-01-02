@@ -163,7 +163,7 @@ test('自定义 HTTP / OpenAI 兼容 TTS：POST、模板、GET 与错误拦截',
       model: 'tts-1-hd', input: '第一段正文', voice: 'nova', speed: 1.25, response_format: 'mp3'
     });
 
-    await synthesizeCustom('包含"引号"的句子', validTtsSettings({
+    await synthesizeCustom('包含"引号"与 $100 $$ $& $\' 符号的句子', validTtsSettings({
       engine: 'custom',
       customFormat: 'generic-post',
       customUrl: `${base}/custom`,
@@ -171,7 +171,7 @@ test('自定义 HTTP / OpenAI 兼容 TTS：POST、模板、GET 与错误拦截',
       rate: 1.5,
       customBody: '{"content":{{text}},"speaker":"{{voice}}","speed":{{rate}}}'
     }));
-    assert.deepEqual(JSON.parse(received[1].body), { content: '包含"引号"的句子', speaker: 'v1', speed: 1.5 });
+    assert.deepEqual(JSON.parse(received[1].body), { content: '包含"引号"与 $100 $$ $& $\' 符号的句子', speaker: 'v1', speed: 1.5 });
 
     await synthesizeCustom('你好世界', validTtsSettings({
       engine: 'custom',
@@ -200,9 +200,13 @@ test('自定义 HTTP / OpenAI 兼容 TTS：POST、模板、GET 与错误拦截',
 });
 
 test('听书文本处理：纯符号行跳过、读音替换与长段按句切分', async () => {
-  const { parsePronunciationRules, cleanTextForSpeech, splitSpeechChunks } = await import('../shared/tts-text.mjs');
+  const { parsePronunciationRules, parseCleanupRules, applyCleanupRules, cleanTextForSpeech, splitSpeechChunks } = await import('../shared/tts-text.mjs');
   const rules = parsePronunciationRules('# 注释\n尉迟=郁迟\n重来=崇来\n无效行\n');
   assert.deepEqual(rules, [{ from: '尉迟', to: '郁迟' }, { from: '重来', to: '崇来' }]);
+
+  const cleanup = parseCleanupRules('# 水印清理\n请记住本站域名=\n錯字=错字\n');
+  assert.deepEqual(cleanup, [{ from: '请记住本站域名', to: '' }, { from: '錯字', to: '错字' }]);
+  assert.equal(applyCleanupRules('请记住本站域名正文有錯字。', cleanup), '正文有错字。');
 
   assert.equal(cleanTextForSpeech('---------', rules), '');
   assert.equal(cleanTextForSpeech('★★★===★★★', rules), '');

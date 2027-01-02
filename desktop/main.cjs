@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification, clipboard, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, Notification, clipboard, powerSaveBlocker, screen } = require('electron');
 const { join, basename } = require('node:path');
 const { readFile, writeFile, stat, mkdir } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
@@ -28,6 +28,7 @@ let checking=false;
 let closeApproved=false;
 let closeRequest=null;
 let closeTimer;
+let boundsTimer;
 const pending = new Map();
 const editionPreviews = new Map();
 const onlineSearches=new Map();
@@ -413,7 +414,13 @@ function handlers() {
     },
     search: (book, term) => library.find(book, term),
     marks: book => library.marks(book),
-    addMark: (book, chapter, paragraph, note, quote) => library.addMark(book, chapter, paragraph, note, quote),
+    addMark: (book, chapter, paragraph, note, quote, color, kind) => library.addMark(book, chapter, paragraph, note, quote, color, kind),
+    updateMark: (book, id, changes) => library.updateMark(book, id, changes),
+    exportMarks: async bookId => {
+      const book = library.detail(bookId).book;
+      const markdown = library.formatMarksMarkdown(bookId);
+      return saveFile(safeName(book.title) + '-读书笔记.md', 'md', markdown);
+    },
     copyText: text => clipboard.writeText(String(text).slice(0,500000)),
     deleteMark: (book, id) => {
       library.run('DELETE FROM marks WHERE book_id=? AND id=?', book, id);
@@ -453,21 +460,81 @@ function handlers() {
       return saveFile(safeName(book.title) + '.' + format, format, data);
     },
     openLink: value => shell.openExternal(inputUrl(value).href),
-    fullscreen: () => { window.setFullScreen(!window.isFullScreen()); return window.isFullScreen(); },
+    fullscreen: target => {
+      const next = typeof target === 'boolean' ? target : !window.isFullScreen();
+      if (window.isFullScreen() !== next) window.setFullScreen(next);
+      return window.isFullScreen();
+    },
     dataLocation: () => app.getPath('userData'),
     openDataLocation: () => shell.openPath(app.getPath('userData')),
     testStatus: () => testing
   };
 }
 
+function validWindowBounds(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const width = Math.round(Number(raw.width));
+  const height = Math.round(Number(raw.height));
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 680 || height < 540 || width > 7680 || height > 4320) return null;
+  const x = Number.isFinite(Number(raw.x)) ? Math.round(Number(raw.x)) : null;
+  const y = Number.isFinite(Number(raw.y)) ? Math.round(Number(raw.y)) : null;
+  if (x !== null && y !== null) {
+    const visible = screen.getAllDisplays().some(({ workArea }) => {
+      const overlapX = Math.min(x + width, workArea.x + workArea.width) - Math.max(x, workArea.x);
+      const overlapY = Math.min(y + height, workArea.y + workArea.height) - Math.max(y, workArea.y);
+      return overlapX >= 120 && overlapY >= 80;
+    });
+    if (!visible) return { width, height, maximized: Boolean(raw.maximized) };
+    return { x, y, width, height, maximized: Boolean(raw.maximized) };
+  }
+  return { width, height, maximized: Boolean(raw.maximized) };
+}
+
+function saveWindowBounds() {
+  if (testing || !window || window.isDestroyed() || !library) return;
+  try {
+    const normal = window.getNormalBounds();
+    library.putSetting('window-bounds', {
+      x: normal.x, y: normal.y, width: normal.width, height: normal.height,
+      maximized: window.isMaximized()
+    });
+  } catch { /* Ignore if database is closing. */ }
+}
+
 function createWindow() {
-  window = new BrowserWindow({ width: 1320, height: 850, minWidth: 680, minHeight: 540,
-    show: false, title: name, backgroundColor: '#f3f5fb',
-    webPreferences: { preload: join(__dirname,'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
-  window.once('ready-to-show', () => window.show());
+  const saved = testing ? null : validWindowBounds(library?.getSetting('window-bounds', null));
+  const options = {
+    width: saved?.width ?? 1320,
+    height: saved?.height ?? 850,
+    minWidth: 680,
+    minHeight: 540,
+    show: false,
+    title: name,
+    backgroundColor: '#f3f5fb',
+    webPreferences: { preload: join(__dirname,'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
+  };
+  if (saved?.x !== undefined && saved?.y !== undefined) {
+    options.x = saved.x;
+    options.y = saved.y;
+  }
+  window = new BrowserWindow(options);
+  window.once('ready-to-show', () => {
+    if (saved?.maximized) window.maximize();
+    window.show();
+  });
+  const scheduleBoundsSave = () => {
+    if (testing) return;
+    clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(saveWindowBounds, 400);
+  };
+  window.on('resize', scheduleBoundsSave);
+  window.on('move', scheduleBoundsSave);
+  window.on('maximize', scheduleBoundsSave);
+  window.on('unmaximize', scheduleBoundsSave);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.on('close',event=>{
+    saveWindowBounds();
     if(closeApproved)return;
     event.preventDefault();
     prepareClose();
@@ -535,5 +602,5 @@ app.on('will-quit',()=>{
   ttsRequests.clear();
   if(ttsSleepBlockerId!==null&&powerSaveBlocker.isStarted(ttsSleepBlockerId))powerSaveBlocker.stop(ttsSleepBlockerId);
   ttsSleepBlockerId=null;
-  clearInterval(autoTimer);clearTimeout(closeTimer);downloads?.close();library?.close();library=null;
+  clearInterval(autoTimer);clearTimeout(closeTimer);clearTimeout(boundsTimer);downloads?.close();library?.close();library=null;
 });
