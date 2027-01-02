@@ -141,6 +141,15 @@ async function run() {
     await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '4', '拖动朗读进度条跳到末尾段落');
     await bar.getByRole('button', { name: '后退 15 秒', exact: true }).click();
     await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '后退 15 秒回到首段');
+    // 进度条聚焦后支持键盘方向键 ±5s 步进与 Home/End
+    await timelineSlider.focus();
+    await page.keyboard.press('End');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '4', 'End 键跳到章末段落');
+    await page.keyboard.press('Home');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', 'Home 键回到章首首段');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) !== '1', '方向键右箭头步进跳出首段');
 
     // 右键最后一段选择「从这里开始听」
     await page.locator('p[data-paragraph="4"]').click({ button: 'right' });
@@ -225,8 +234,10 @@ async function run() {
     const miniBar = page.getByRole('region', { name: '后台听书播放条' });
     await miniBar.waitFor({ state: 'visible' });
     assert.match(await miniBar.innerText(), /听书测试/u);
+    await miniBar.getByRole('button', { name: '下一段', exact: true }).click();
     await miniBar.getByRole('button', { name: '回到阅读', exact: true }).click();
     await bar.waitFor({ state: 'visible' });
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '后台切换段落后回到阅读页仍定位到新段落');
     await ttsPanel.getByLabel('定时关闭选项').selectOption('15');
     await bar.getByRole('button', { name: '结束听书', exact: true }).click();
     assert.equal(await ttsPanel.getByLabel('定时关闭选项').inputValue(), 'off');

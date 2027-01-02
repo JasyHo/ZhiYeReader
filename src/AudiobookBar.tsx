@@ -193,6 +193,28 @@ export function AudiobookBar({
             scrubValueRef.current = null;
             setScrubTime(null);
           }}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && draggingRef.current) {
+              event.preventDefault();
+              draggingRef.current = false;
+              scrubValueRef.current = null;
+              setScrubTime(null);
+              return;
+            }
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              onSeek(Math.max(0, currentTime - 5));
+            } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              onSeek(Math.min(totalDuration, currentTime + 5));
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              onSeek(0);
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              onSeek(totalDuration);
+            }
+          }}
           onBlur={commitScrub}
         />
       </div>
@@ -343,6 +365,28 @@ export function MiniAudiobookBar({
           draggingRef.current = false;
           scrubValueRef.current = null;
           setScrubTime(null);
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && draggingRef.current) {
+            event.preventDefault();
+            draggingRef.current = false;
+            scrubValueRef.current = null;
+            setScrubTime(null);
+            return;
+          }
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            onSeek(Math.max(0, currentTime - 5));
+          } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            onSeek(Math.min(totalDuration, currentTime + 5));
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            onSeek(0);
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            onSeek(totalDuration);
+          }
         }}
         onBlur={commitScrub}/>
     </div>}

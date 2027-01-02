@@ -186,6 +186,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   detailRef.current=detail;
   const chapterRef=useRef(chapter);
   chapterRef.current=chapter;
+  const backgroundRef=useRef(background);
+  backgroundRef.current=background;
   const [autoScroll,setAutoScroll]=useState(false);
   const autoScrollResume=useRef<string|null>(null);
   const [immersive,setImmersive]=useState(false);
@@ -354,6 +356,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const persist=useCallback(()=>{
     window.clearTimeout(timer.current);
     if (closingRef.current || !readyRef.current || !lastChapter.current || !scroller.current) return;
+    if (backgroundRef.current || scroller.current.clientHeight === 0) {
+      void api.progress(bookId,lastChapter.current,stableAnchor.current).catch(error=>report(errorText(error)));
+      return;
+    }
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;
     void api.progress(bookId,lastChapter.current,anchor).catch(error=>report(errorText(error)));
@@ -402,7 +408,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     stopTtsPlayback(false);
     try {
       if(readyRef.current&&lastChapter.current&&scroller.current) {
-        const anchor=nextAnchor.current??capture(scroller.current);
+        const anchor=backgroundRef.current||scroller.current.clientHeight===0
+          ?stableAnchor.current
+          :(nextAnchor.current??capture(scroller.current));
         await api.progress(bookId,lastChapter.current,anchor);
       }
       saveReadingTime();
@@ -838,8 +846,15 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   };
 
   const scrollToSpoken=useCallback((paragraph:number)=>{
+    const totalParas=shownRef.current?.length??chapterRef.current?.paragraphs?.length??1;
+    const fallbackPercent=totalParas>1?Math.min(100,Math.max(0,Math.round((paragraph/(totalParas-1))*100))):0;
     const container=scroller.current;
-    if(!container)return;
+    if(!container||backgroundRef.current||container.clientHeight===0) {
+      stableAnchor.current={paragraph,offset:0,percent:fallbackPercent};
+      setPercent(fallbackPercent);
+      if(lastChapter.current)void api.progress(bookId,lastChapter.current,stableAnchor.current).catch(()=>{});
+      return;
+    }
     const target=container.querySelector<HTMLElement>(`[data-paragraph="${paragraph}"]`);
     if(!target)return;
     const cRect=container.getBoundingClientRect();
@@ -847,10 +862,28 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     if(tRect.top<cRect.top+60||tRect.bottom>cRect.bottom-140) {
       target.scrollIntoView({block:'center',behavior:'smooth'});
     }
-    const maxScroll=Math.max(1,container.scrollHeight-container.clientHeight);
-    const nextPercent=Math.min(100,Math.max(0,Math.round(((target.offsetTop)/maxScroll)*100)));
+    const scrollable=container.scrollHeight-container.clientHeight;
+    const nextPercent=scrollable>8?Math.min(100,Math.max(0,Math.round(((target.offsetTop)/scrollable)*100))):fallbackPercent;
     stableAnchor.current={paragraph,offset:0,percent:nextPercent};
-  },[]);
+    setPercent(nextPercent);
+    if(lastChapter.current)void api.progress(bookId,lastChapter.current,stableAnchor.current).catch(()=>{});
+  },[bookId]);
+
+  const wasBackgroundRef=useRef(background);
+  useEffect(()=>{
+    const prev=wasBackgroundRef.current;
+    wasBackgroundRef.current=background;
+    if(prev&&!background) {
+      const frame=window.requestAnimationFrame(()=>{
+        if(ttsActiveRef.current&&ttsParagraphRef.current!==null) {
+          scrollToSpoken(ttsParagraphRef.current);
+        } else if(scroller.current&&readyRef.current) {
+          applyAnchor(scroller.current,stableAnchor.current);
+        }
+      });
+      return ()=>window.cancelAnimationFrame(frame);
+    }
+  },[background,applyAnchor,scrollToSpoken]);
 
   const evictTtsCache=useCallback((keepUrl?:string)=>{
     let evictedCurrent=false;
@@ -1228,10 +1261,24 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     const plan=speechPlanRef.current;
     const timeline=speechTimelineRef.current;
     if(!plan.length||timeline.total<=0)return;
-    const {segmentIndex,offsetSec}=findSegmentAtTime(timeline,targetSec);
+    let {segmentIndex,offsetSec}=findSegmentAtTime(timeline,targetSec);
+    const curSeg=ttsSegmentIndexRef.current;
+    const curTime=curSeg!==null&&curSeg>=0&&curSeg<timeline.starts.length
+      ?timeline.starts[curSeg]+Math.max(0,Math.min(ttsSegmentOffsetRef.current,timeline.durations[curSeg]??0))
+      :0;
+    const isSystem=ttsSettingsRef.current.engine==='system'||ttsUsingSystem.current;
+    if(isSystem&&curSeg!==null&&segmentIndex===curSeg) {
+      if(targetSec>curTime+0.2&&curSeg+1<plan.length) {
+        segmentIndex=curSeg+1;
+        offsetSec=0;
+      } else if(targetSec<curTime-0.2&&ttsSegmentOffsetRef.current<1.5&&curSeg>0) {
+        segmentIndex=curSeg-1;
+        offsetSec=0;
+      }
+    }
     if(
       ttsActiveRef.current&&
-      segmentIndex===ttsSegmentIndexRef.current&&
+      segmentIndex===curSeg&&
       ttsAudio.current&&
       ttsAudio.current.src&&
       !ttsUsingSystem.current
