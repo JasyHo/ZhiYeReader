@@ -414,7 +414,13 @@ function handlers() {
     },
     search: (book, term) => library.find(book, term),
     marks: book => library.marks(book),
-    addMark: (book, chapter, paragraph, note, quote) => library.addMark(book, chapter, paragraph, note, quote),
+    addMark: (book, chapter, paragraph, note, quote, color, kind) => library.addMark(book, chapter, paragraph, note, quote, color, kind),
+    updateMark: (book, id, changes) => library.updateMark(book, id, changes),
+    exportMarks: async bookId => {
+      const book = library.detail(bookId).book;
+      const markdown = library.formatMarksMarkdown(bookId);
+      return saveFile(safeName(book.title) + '-读书笔记.md', 'md', markdown);
+    },
     copyText: text => clipboard.writeText(String(text).slice(0,500000)),
     deleteMark: (book, id) => {
       library.run('DELETE FROM marks WHERE book_id=? AND id=?', book, id);

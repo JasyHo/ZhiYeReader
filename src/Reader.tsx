@@ -1,6 +1,6 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type MouseEvent,type ReactNode,type WheelEvent } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Copy, Eye, EyeOff, Feather, FileText, Info, List, LocateFixed, Maximize, Moon, Pause, Search, Settings2, Sun, Volume2, X } from 'lucide-react';
-import { AudiobookBar, nextSleepOption, TtsSettingsPanel, type SleepOption } from './AudiobookBar';
+import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Bookmark, Check, ChevronLeft, ChevronRight, Circle, CircleCheck, Clock, Copy, Download, Eye, EyeOff, Feather, FileText, Info, List, LocateFixed, Maximize, Moon, Pause, Pencil, Search, Settings2, Sun, Volume2, X } from 'lucide-react';
+import { AudiobookBar, MiniAudiobookBar, nextSleepOption, TtsSettingsPanel, type SleepOption } from './AudiobookBar';
 import { Dialog, Empty, StyleControls, TocOrderSelect } from './components';
 import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import {ContextMenu,type MenuAction} from './ContextMenu';
@@ -8,7 +8,7 @@ import { displayChinese,mapOffset } from '../shared/chinese.mjs';
 import {findOccurrences} from '../shared/find-text.mjs';
 import { applyCleanupRules, cleanTextForSpeech, parseCleanupRules, parsePronunciationRules, splitSpeechChunks } from '../shared/tts-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
-import { api, defaultStyle, defaultTtsSettings, errorText, type Anchor, type Chapter, type Detail, type Mark, type Match, type ReadChapter, type Style, type Theme, type TocOrder, type TtsAudio, type TtsSettings, type TtsVoice } from './types';
+import { api, defaultStyle, defaultTtsSettings, errorText, type Anchor, type Chapter, type Detail, type Mark, type MarkColor, type MarkKind, type Match, type ReadChapter, type Style, type Theme, type TocOrder, type TtsAudio, type TtsSettings, type TtsVoice } from './types';
 
 export type BackgroundTts = {
   bookId: string;
@@ -26,11 +26,27 @@ const top: Anchor={paragraph:0,offset:0,percent:0};
 const tocRowHeight=36;
 const tocOverscan=8;
 const fontFamilies = {
-  song:'"Source Han Serif SC","Noto Serif CJK SC",SimSun,"宋体",serif',
+  song:'"Noto Serif CJK SC","Source Han Serif SC","Songti SC","STSong","SimSun",Georgia,serif',
   hei:'"Microsoft YaHei","微软雅黑","Noto Sans CJK SC",sans-serif',
-  kai:'KaiTi,"楷体","STKaiti",serif',
+  kai:'"LXGW WenKai","Kaiti SC","STKaiti","KaiTi",serif',
   system:'system-ui,"Microsoft YaHei",sans-serif'
 };
+const MARK_COLORS: { id: MarkColor; label: string }[] = [
+  { id: 'amber', label: '暖黄' },
+  { id: 'mint', label: '青灰' },
+  { id: 'rose', label: '豆沙粉' },
+  { id: 'underline', label: '细底线' }
+];
+const SCENE_DIVIDER_RE = /^[\s\-_=*~—…·•★☆◆◇■□●○▲△═─━┄┈┼＋+]+$/u;
+function isSceneDivider(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.length >= 2 && SCENE_DIVIDER_RE.test(trimmed);
+}
+function restoreLastLightTheme(backgroundImage: string): Theme {
+  const saved = localStorage.getItem('reader-last-light-theme') as Theme | null;
+  const candidate: Theme = saved && ['paper', 'white', 'green', 'custom'].includes(saved) ? saved : 'paper';
+  return candidate === 'custom' && !backgroundImage ? 'paper' : candidate;
+}
 
 function formatChapterTime(raw: string) {
   if (!raw) return '';
@@ -69,6 +85,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [markAnchor,setMarkAnchor]=useState<Anchor|null>(null);
   const [note,setNote]=useState('');
   const [markQuote,setMarkQuote]=useState('');
+  const [markColor,setMarkColor]=useState<MarkColor>('amber');
+  const [markKind,setMarkKind]=useState<MarkKind>('bookmark');
+  const [marksFilter,setMarksFilter]=useState<'all'|'highlight'|'bookmark'>('all');
+  const [editingMarkId,setEditingMarkId]=useState<string|null>(null);
+  const [editingMarkNote,setEditingMarkNote]=useState('');
+  const [editingMarkColor,setEditingMarkColor]=useState<MarkColor>('amber');
   const [context,setContext]=useState<{x:number;y:number;paragraph?:number;quote?:string;chapter?:Chapter}|null>(null);
   const [selectionMenu,setSelectionMenu]=useState<{x:number;y:number;paragraph:number;quote:string}|null>(null);
   const [ttsSettings,setTtsSettings]=useState<TtsSettings>(defaultTtsSettings);
@@ -102,11 +124,18 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [autoScroll,setAutoScroll]=useState(false);
   const autoScrollResume=useRef<string|null>(null);
   const [immersive,setImmersive]=useState(false);
+  const [immersiveTopReveal,setImmersiveTopReveal]=useState(false);
+  const [ttsCompact,setTtsCompact]=useState(false);
   const [bottomHint,setBottomHint]=useState(false);
   const bottomWheel=useRef<{count:number;time:number}>({count:0,time:0});
   const bottomHintTimer=useRef<number|undefined>(undefined);
   const [progressMode,setProgressMode]=useState<'chapter'|'book'>('chapter');
   const [scrubChapterIndex,setScrubChapterIndex]=useState<number|null>(null);
+  const scrubCancelled=useRef(false);
+  const styleRef=useRef(style);
+  styleRef.current=style;
+  const ownRef=useRef(own);
+  ownRef.current=own;
   const findInput=useRef<HTMLInputElement>(null);
   const [problem,setProblem]=useState('');
   const [busy,setBusy]=useState(true);
@@ -138,17 +167,39 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   }),[original,style.script,cleanupRules]);
   const shownRef=useRef(shown);
   shownRef.current=shown;
-  const chapterMarks=useMemo(()=>{
+  const chapterHighlights=useMemo(()=>{
     if(!chapter?.id||!marks.length)return new Map<number,Mark[]>();
     const map=new Map<number,Mark[]>();
     for(const item of marks) {
-      if(item.chapter_id!==chapter.id||!item.quote)continue;
+      if(item.chapter_id!==chapter.id||item.kind!=='highlight'||!item.quote)continue;
       const list=map.get(item.paragraph)??[];
       list.push(item);
       map.set(item.paragraph,list);
     }
     return map;
   },[chapter?.id,marks]);
+  const chapterBookmarks=useMemo(()=>{
+    const set=new Set<number>();
+    if(!chapter?.id||!marks.length)return set;
+    for(const item of marks) {
+      if(item.chapter_id===chapter.id&&item.kind==='bookmark')set.add(item.paragraph);
+    }
+    return set;
+  },[chapter?.id,marks]);
+  const ttsNeighbors=useMemo(()=>{
+    const rules=parsePronunciationRules(ttsSettings.pronunciationRules);
+    let prev:number|null=null;
+    let next:number|null=null;
+    if(ttsParagraph!==null&&shown) {
+      for(let i=ttsParagraph-1;i>=0;i--) {
+        if(cleanTextForSpeech(shown[i],rules)) {prev=i;break;}
+      }
+      for(let i=ttsParagraph+1;i<shown.length;i++) {
+        if(cleanTextForSpeech(shown[i],rules)) {next=i;break;}
+      }
+    }
+    return {prev,next};
+  },[ttsParagraph,shown,ttsSettings.pronunciationRules]);
   const paragraphHits=useMemo(()=>{let id=0;return shown?.map(line=>findOccurrences(line,highlightTerm).map(hit=>({...hit,id:id++})))??[];},[shown,highlightTerm]);
   const occurrences=useMemo(()=>paragraphHits.flatMap((hits,paragraph)=>hits.map(hit=>({...hit,paragraph}))),[paragraphHits]);
   useLayoutEffect(()=>{
@@ -309,7 +360,20 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     let live=true;
     void Promise.all([api.detail(bookId),api.style(bookId),api.ttsSettings(),api.ttsVoices(),api.marks(bookId)]).then(([data,prefs,tts,voices,savedMarks])=>{
       if (!live) return;
-      setDetail(data);setStyle(prefs.style);setOwn(prefs.own);
+      let loadedStyle=prefs.style;
+      const uiIntent=localStorage.getItem('ui-theme-intent');
+      if(uiIntent) {
+        const targetUi=uiIntent==='dark'||uiIntent==='light'?uiIntent:localStorage.getItem('ui-theme');
+        if(targetUi==='dark'&&loadedStyle.theme!=='night') {
+          localStorage.setItem('reader-last-light-theme',loadedStyle.theme);
+          loadedStyle={...loadedStyle,theme:'night'};
+          void api.saveStyle(prefs.own?bookId:null,loadedStyle).catch(()=>{});
+        } else if(targetUi==='light'&&loadedStyle.theme==='night') {
+          loadedStyle={...loadedStyle,theme:restoreLastLightTheme(loadedStyle.backgroundImage)};
+          void api.saveStyle(prefs.own?bookId:null,loadedStyle).catch(()=>{});
+        }
+      }
+      setDetail(data);setStyle(loadedStyle);setOwn(prefs.own);
       setTtsSettings(tts);setTtsVoices(voices);setMarks(savedMarks);
       const id=initialStartId.current ?? data.position?.chapter_id ?? data.chapters[0]?.id;
       if (id) void open(id,id===data.position?.chapter_id ? data.position : top);
@@ -462,17 +526,46 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
 
   const toggleNightMode=useCallback(()=>{
     if(style.theme==='night') {
-      const saved=localStorage.getItem('reader-last-light-theme') as Theme|null;
-      const candidate:Theme=saved&&['paper','white','green','custom'].includes(saved)?saved:'paper';
-      const restored:Theme=candidate==='custom'&&!style.backgroundImage?'paper':candidate;
+      const restored=restoreLastLightTheme(style.backgroundImage);
+      localStorage.setItem('ui-theme-intent','light');
       changeStyle({...style,theme:restored});
       setUiTheme('light');
     } else {
       localStorage.setItem('reader-last-light-theme',style.theme);
+      localStorage.setItem('ui-theme-intent','dark');
       changeStyle({...style,theme:'night'});
       setUiTheme('dark');
     }
   },[style,changeStyle,setUiTheme]);
+
+  useEffect(()=>{
+    const onUiTheme=(event:Event)=>{
+      const nextUi=(event as CustomEvent<'light'|'dark'>).detail;
+      const cur=styleRef.current;
+      if(nextUi==='dark'&&cur.theme!=='night') {
+        localStorage.setItem('reader-last-light-theme',cur.theme);
+        changeStyle({...cur,theme:'night'},ownRef.current);
+      } else if(nextUi==='light'&&cur.theme==='night') {
+        changeStyle({...cur,theme:restoreLastLightTheme(cur.backgroundImage)},ownRef.current);
+      }
+    };
+    window.addEventListener('zhiye:ui-theme',onUiTheme);
+    return ()=>window.removeEventListener('zhiye:ui-theme',onUiTheme);
+  },[changeStyle]);
+
+  useEffect(()=>{
+    setSelectionMenu(null);
+    if(!immersive) {
+      setImmersiveTopReveal(false);
+      setTtsCompact(false);
+    }
+  },[immersive]);
+
+  useEffect(()=>{
+    const onResize=()=>setSelectionMenu(null);
+    window.addEventListener('resize',onResize);
+    return ()=>window.removeEventListener('resize',onResize);
+  },[]);
 
   useEffect(()=>{
     if(style.font!=='custom'||!style.fontData)return;
@@ -1000,6 +1093,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         return;
       }
       if(event.key==='Escape' && !markAnchor) {
+        if(scrubChapterIndex!==null) {scrubCancelled.current=true;setScrubChapterIndex(null);return;}
         if(context) {setContext(null);return;}
         if(panel) {setPanel(null);return;}
         if(immersive) {setImmersive(false);return;}
@@ -1025,7 +1119,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     };
     window.addEventListener('keydown',handler);
     return ()=>window.removeEventListener('keydown',handler);
-  },[background,go,page,style.mode,panel,context,immersive,markAnchor,bookId,tabs,switchTab,toggleAutoScroll,toggleTtsShortcut,toggleNightMode]);
+  },[background,go,page,style.mode,panel,context,immersive,markAnchor,scrubChapterIndex,bookId,tabs,switchTab,toggleAutoScroll,toggleTtsShortcut,toggleNightMode]);
 
   const togglePanel=(name:typeof panel)=>{
     if(autoScroll) {setAutoScroll(false);persist();}
@@ -1051,9 +1145,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   }
   function highlightLine(line:string,paragraph:number) {
     const hits=paragraphHits[paragraph]??[];
-    const paraMarks=chapterMarks.get(paragraph)??[];
+    const paraMarks=chapterHighlights.get(paragraph)??[];
     if(!hits.length&&!paraMarks.length)return line;
-    type Span={start:number;end:number;kind:'hit'|'note';hitId?:number;note?:string};
+    type Span={start:number;end:number;kind:'hit'|'note';hitId?:number;note?:string;color?:MarkColor};
     const spans:Span[]=hits.map(hit=>({start:hit.start,end:hit.end,kind:'hit',hitId:hit.id}));
     for(const item of paraMarks) {
       const needle=displayChinese(item.quote,style.script);
@@ -1062,7 +1156,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       if(pos<0)continue;
       const end=pos+needle.length;
       const overlaps=spans.some(existing=>!(end<=existing.start||pos>=existing.end));
-      if(!overlaps)spans.push({start:pos,end,kind:'note',note:item.note||'已标注书签'});
+      if(!overlaps)spans.push({start:pos,end,kind:'note',note:item.note||'已划线',color:item.color});
     }
     if(!spans.length)return line;
     spans.sort((a,b)=>a.start-b.start);
@@ -1072,7 +1166,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       if(span.kind==='hit') {
         nodes.push(<mark key={'h'+span.hitId} data-search-hit={span.hitId} className={'reader-highlight'+(span.hitId===highlightIndex?' current-hit':'')}>{line.slice(span.start,span.end)}</mark>);
       } else {
-        nodes.push(<span key={'n'+span.start} className="reader-note-mark" title={span.note} onClick={event=>{event.stopPropagation();setPanel('marks');}}>{line.slice(span.start,span.end)}</span>);
+        nodes.push(<span key={'n'+span.start} className={'reader-highlight-mark hl-'+(span.color??'amber')} title={span.note} onClick={event=>{event.stopPropagation();setPanel('marks');}}>{line.slice(span.start,span.end)}</span>);
       }
       cursor=span.end;
     }
@@ -1116,8 +1210,76 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const addMark=async()=>{
     if (!chapter || !markAnchor) return;
     try {
-      setMarks(await api.addMark(bookId,chapter.id,markAnchor.paragraph,note,markQuote));
-      setMarkAnchor(null);setMarkQuote('');setNote('');report('已保存书签');
+      setMarks(await api.addMark(bookId,chapter.id,markAnchor.paragraph,note,markQuote,markColor,markKind));
+      setMarkAnchor(null);setMarkQuote('');setNote('');report(markKind==='highlight'?'已保存划线笔记':'已保存书签');
+    } catch(error) {report(errorText(error));}
+  };
+
+  const quickHighlight=async(paragraph:number,quote:string,color:MarkColor)=>{
+    if (!chapter) return;
+    try {
+      setMarkColor(color);
+      setMarks(await api.addMark(bookId,chapter.id,paragraph,'',quote,color,'highlight'));
+      setSelectionMenu(null);
+      window.getSelection()?.removeAllRanges();
+      report('已添加划线');
+    } catch(error) {report(errorText(error));}
+  };
+
+  const saveMarkEdit=async(item:Mark)=>{
+    try {
+      setMarks(await api.updateMark(bookId,item.id,{note:editingMarkNote,color:editingMarkColor}));
+      setEditingMarkId(null);
+      report('已更新笔记');
+    } catch(error) {report(errorText(error));}
+  };
+
+  const changeMarkColor=async(item:Mark,color:MarkColor)=>{
+    try {
+      setMarks(await api.updateMark(bookId,item.id,{color}));
+    } catch(error) {report(errorText(error));}
+  };
+
+  const copyMarksMarkdown=async()=>{
+    if(!marks.length||!detail)return;
+    const orderMap=new Map(detail.chapters.map(ch=>[ch.id,ch.ordinal]));
+    const sorted=[...marks].sort((a,b)=>((orderMap.get(a.chapter_id)??0)-(orderMap.get(b.chapter_id)??0))||(a.paragraph-b.paragraph)||((a.created??0)-(b.created??0)));
+    const pad=(n:number)=>String(n).padStart(2,'0');
+    const now=new Date();
+    const stamp=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const highlights=sorted.filter(r=>r.kind==='highlight').length;
+    const bookmarks=sorted.length-highlights;
+    const lines:string[]=[`# 《${detail.book.title}》读书笔记`,''];
+    if(detail.book.author)lines.push(`- 作者：${detail.book.author}`);
+    lines.push(`- 导出时间：${stamp}`);
+    lines.push(`- 共 ${sorted.length} 条记录（${highlights} 条划线，${bookmarks} 条书签）`,'');
+    let curChapter='';
+    for(const item of sorted) {
+      if(item.chapter_id!==curChapter) {
+        curChapter=item.chapter_id;
+        lines.push(`## ${displayChinese(item.title,style.script)}`,'');
+      }
+      const cleanQuote=displayChinese(item.quote,style.script).replace(/\r?\n+/gu,' ').trim();
+      const cleanNote=item.note.trim();
+      if(item.kind==='highlight') {
+        lines.push(`> ${cleanQuote}`,'');
+        if(cleanNote)lines.push(cleanNote,'');
+      } else {
+        lines.push(`- **书签**（第 ${item.paragraph+1} 段）：${cleanQuote}`);
+        if(cleanNote)lines.push(`  - 笔记：${cleanNote}`);
+        lines.push('');
+      }
+    }
+    try {
+      await api.copyText(lines.join('\n').trimEnd()+'\n');
+      report('已复制 Markdown 笔记');
+    } catch(error) {report(errorText(error));}
+  };
+
+  const exportMarksFile=async()=>{
+    try {
+      const saved=await api.exportMarks(bookId);
+      if(saved)report('已导出 Markdown 笔记');
     } catch(error) {report(errorText(error));}
   };
 
@@ -1139,7 +1301,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   ]:context?[
     {label:'从这里开始听',disabled:!chapter?.paragraphs,run:()=>startListening(context.paragraph??0)},
     {label:'复制选中文字',disabled:!context.quote,run:()=>void api.copyText(context.quote??'').catch(error=>report(errorText(error)))},
-    {label:context.quote?'添加笔记':'添加书签',run:()=>{setAutoScroll(false);setMarkAnchor({paragraph:context.paragraph??0,offset:0,percent:stableAnchor.current.percent});setMarkQuote(context.quote??'');setNote('');}}
+    {label:context.quote?'添加笔记':'添加书签',run:()=>{setAutoScroll(false);setMarkAnchor({paragraph:context.paragraph??0,offset:0,percent:stableAnchor.current.percent});setMarkQuote(context.quote??'');setMarkKind(context.quote?'highlight':'bookmark');setNote('');}}
   ]:[];
   const index=chapters.findIndex(item=>item.id===active);
   const handleWheel=(event:WheelEvent<HTMLDivElement>)=>{
@@ -1193,9 +1355,31 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     '--background-mask':(style.backgroundTone==='dark'?'rgba(24,29,39,':'rgba(242,234,215,')+style.backgroundOpacity+')',
     '--toc-width':tocWidth+'px'
   } as CSSProperties;
+  const commitBookScrub=()=>{
+    if(scrubCancelled.current) {
+      scrubCancelled.current=false;
+      setScrubChapterIndex(null);
+      return;
+    }
+    if(scrubChapterIndex!==null&&chapters[scrubChapterIndex]&&chapters[scrubChapterIndex].id!==active) {
+      const target=chapters[scrubChapterIndex].id;
+      setScrubChapterIndex(null);
+      void open(target);
+    } else {
+      setScrubChapterIndex(null);
+    }
+  };
+  const filteredMarks=marksFilter==='all'?marks:marks.filter(item=>item.kind===marksFilter);
+  const activeScrubIndex=scrubChapterIndex??Math.max(0,index);
+  const scrubPercent=chapters.length>1?Math.round((activeScrubIndex/(chapters.length-1))*100):0;
   const themeClass='theme-'+style.theme+(style.theme==='custom'&&style.backgroundTone==='dark'?' theme-custom-dark':'');
-  return <section className={'reader '+themeClass+(immersive?' immersive':'')} data-testid="reader" hidden={background} style={css}>
-    <header className="reader-top">
+  const readerClass='reader '+themeClass+(immersive?' immersive':'')+(immersive&&immersiveTopReveal?' immersive-top-reveal':'')+(ttsActive?' tts-active':'');
+  return <>
+  <section className={readerClass} data-testid="reader" hidden={background} style={css}>
+    {immersive&&<div className="immersive-hover-zone" aria-hidden="true" onMouseEnter={()=>setImmersiveTopReveal(true)}/>}
+    <header className="reader-top"
+      onMouseEnter={()=>{if(immersive)setImmersiveTopReveal(true);}}
+      onMouseLeave={()=>{if(immersive)setImmersiveTopReveal(false);}}>
       <nav className="reader-entry" aria-label="阅读导航">
         <button className="reader-action" aria-label="返回书架" title="返回书架" onClick={()=>leave(exit)}><ArrowLeft size={18}/>书架</button>
         <button className="icon" aria-label="查看书籍详情" title="查看书籍详情" onClick={()=>leave(showDetail)}><Info size={18}/></button>
@@ -1208,19 +1392,21 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         <button className="icon" aria-label="目录" title="目录" aria-pressed={panel==='toc'} onClick={()=>togglePanel('toc')}><List size={19}/></button>
         <button className="icon" aria-label="书内搜索" title="书内搜索 (Ctrl+F)" aria-pressed={panel==='find'} onClick={()=>togglePanel('find')}><Search size={18}/></button>
         <button className="icon" aria-label="书签和笔记" title="书签和笔记" aria-pressed={panel==='marks'} onClick={()=>togglePanel('marks')}><Bookmark size={18}/></button>
+        <span className="reader-tool-divider" aria-hidden="true" style={{width:1,height:14,background:'var(--read-border)',margin:'0 3px',flexShrink:0}}/>
         <button className="icon" aria-label={ttsActive?'停止朗读':'朗读'} title={(ttsActive?'停止朗读':'听书朗读')+' (R)'} aria-pressed={ttsActive} disabled={!chapter?.paragraphs} onClick={speech}><Volume2 size={19}/></button>
         <button className="icon" aria-label={autoScroll?'暂停自动滚动':'开启自动滚动'} title={(autoScroll?'暂停自动滚动':'开启自动滚动')+' (A)'} aria-pressed={autoScroll} disabled={!chapter?.paragraphs} onClick={toggleAutoScroll}>{autoScroll?<Pause size={18}/>:<ArrowDown size={18}/>}</button>
+        <span className="reader-tool-divider" aria-hidden="true" style={{width:1,height:14,background:'var(--read-border)',margin:'0 3px',flexShrink:0}}/>
         <button className="icon" aria-label={style.theme==='night'?'切换日间模式':'切换夜间模式'} title={(style.theme==='night'?'切换日间模式':'切换夜间模式')+' (N)'} aria-pressed={style.theme==='night'} onClick={toggleNightMode}>{style.theme==='night'?<Sun size={18}/>:<Moon size={18}/>}</button>
         <button className="icon" aria-label={immersive?'退出沉浸阅读':'沉浸阅读'} title={(immersive?'退出沉浸阅读':'沉浸阅读')+' (I)'} aria-pressed={immersive} onClick={()=>setImmersive(value=>!value)}>{immersive?<Eye size={18}/>:<EyeOff size={18}/>}</button>
         <button className="icon" aria-label="全屏" title="全屏 (F)" onClick={()=>void api.fullscreen()}><Maximize size={18}/></button>
         <button className="icon" aria-label="阅读设置" title="阅读设置" aria-pressed={panel==='style'} onClick={()=>togglePanel('style')}><Settings2 size={20}/></button>
       </nav>
     </header>
-    <ReadingTabs tabs={tabs} active={bookId} select={switchTab} close={closeReadingTab}/>
+    {tabs.length>1&&<ReadingTabs tabs={tabs} active={bookId} select={switchTab} close={closeReadingTab}/>}
     <div className="reading-body">
       {immersive&&<>
         <button type="button" className="immersive-exit" onClick={()=>setImmersive(false)} title="退出沉浸阅读 (Esc / I)"><Eye size={15}/>退出沉浸</button>
-        <div className="immersive-status" aria-hidden="true"><span>{displayChinese(chapter?.title??'',style.script)}</span><span>{percent}%</span></div>
+        {!ttsActive&&<div className="immersive-status" aria-hidden="true"><span>{displayChinese(chapter?.title??'',style.script)}</span><span>{percent}%</span></div>}
       </>}
       <div className="reader-scroll" ref={scroller} onScroll={scroll} onWheel={handleWheel} onClick={handlePageClick} tabIndex={0} aria-label="章节正文">
         {busy&&<div className="reader-message" role="status">正在打开章节…</div>}
@@ -1236,8 +1422,12 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
             {chapter.word_count!==null&&<span title="正文字数（不含空白）"><FileText size={14} aria-hidden="true"/>{chapter.word_count}字</span>}
             {chapter.updated_at&&<span title="章节更新时间"><Clock size={14} aria-hidden="true"/>{formatChapterTime(chapter.updated_at)}</span>}
           </div>
-          {shown.map((line,i)=><p key={i} data-paragraph={i} className={ttsActive&&ttsParagraph===i?'reading-spoken':undefined}
-            onDoubleClick={()=>{if(ttsActive)startListening(i);}}
+          {shown.map((line,i)=>{
+            const divider=isSceneDivider(line);
+            const bookmarked=chapterBookmarks.has(i);
+            const paraClass=[ttsActive&&ttsParagraph===i?'reading-spoken':'',divider?'scene-divider':'',bookmarked?'has-bookmark':''].filter(Boolean).join(' ')||undefined;
+            return <p key={i} data-paragraph={i} className={paraClass}
+            onDoubleClick={()=>{if(ttsActive&&!divider)startListening(i);}}
             onContextMenu={event=>{
             event.preventDefault();setAutoScroll(false);setSelectionMenu(null);
             const selection=window.getSelection(),anchor=selection?.anchorNode;
@@ -1245,9 +1435,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
             const quote=anchor&&article?.contains(anchor)?selection?.toString().trim()??'':'';
             const start=selection?.rangeCount?selection.getRangeAt(0).startContainer.parentElement?.closest<HTMLElement>('[data-paragraph]'):null;
             setContext({x:event.clientX,y:event.clientY,paragraph:quote&&start?Number(start.dataset.paragraph):i,quote});
-          }}>{highlightLine(line,i)}</p>)}
+          }}>{divider?<span aria-hidden="true">✦</span>:highlightLine(line,i)}{bookmarked&&<span className="paragraph-bookmark-pin" aria-hidden="true"><Bookmark size={13} fill="currentColor"/></span>}</p>;
+          })}
           <div className="chapter-end">
-            <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
+            <button className="secondary" onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setMarkQuote('');setMarkKind('bookmark');setNote('');}}><Bookmark size={16}/>添加书签</button>
             <button className="secondary" aria-pressed={Boolean(chapters[index]?.read_at)}
               onClick={()=>void markChapter(chapter.id,!chapters[index]?.read_at)}>{chapters[index]?.read_at?'标为未读':'标为已读'}</button>
             {index+1<chapters.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
@@ -1255,36 +1446,25 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
           {bottomHint&&index+1<chapters.length&&<p className="wheel-next-hint" role="status">再向下滚动一次进入下一章</p>}
         </article>}
       </div>
-      {ttsActive&&(()=>{
-        const rules=parsePronunciationRules(ttsSettings.pronunciationRules);
-        let prevPlayable:number|null=null;
-        let nextPlayable:number|null=null;
-        if(ttsParagraph!==null&&shown) {
-          for(let i=ttsParagraph-1;i>=0;i--) {
-            if(cleanTextForSpeech(shown[i],rules)) {prevPlayable=i;break;}
-          }
-          for(let i=ttsParagraph+1;i<shown.length;i++) {
-            if(cleanTextForSpeech(shown[i],rules)) {nextPlayable=i;break;}
-          }
-        }
-        return <AudiobookBar
-          paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
-          canPrev={prevPlayable!==null} canNext={nextPlayable!==null}
-          note={ttsNote} rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
-          settingsOpen={panel==='tts'}
-          onTogglePause={togglePauseTts}
-          onPrev={()=>{if(prevPlayable!==null)startListening(prevPlayable);}}
-          onNext={()=>{if(nextPlayable!==null)startListening(nextPlayable);}}
-          onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
-          onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
-          onToggleSettings={()=>togglePanel('tts')}
-          onStop={()=>stopTtsPlayback(false)}
-        />;
-      })()}
+      {ttsActive&&<AudiobookBar
+        paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
+        canPrev={ttsNeighbors.prev!==null} canNext={ttsNeighbors.next!==null}
+        note={ttsNote} rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
+        settingsOpen={panel==='tts'}
+        compact={immersive&&ttsCompact}
+        onToggleCompact={immersive?()=>setTtsCompact(v=>!v):undefined}
+        onTogglePause={togglePauseTts}
+        onPrev={()=>{if(ttsNeighbors.prev!==null)startListening(ttsNeighbors.prev);}}
+        onNext={()=>{if(ttsNeighbors.next!==null)startListening(ttsNeighbors.next);}}
+        onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
+        onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
+        onToggleSettings={()=>togglePanel('tts')}
+        onStop={()=>stopTtsPlayback(false)}
+      />}
       {panel&&<aside className={'reader-panel panel-'+panel} aria-label={panel==='style'?'阅读设置面板':panel==='toc'?'目录面板':panel==='find'?'搜索面板':panel==='tts'?'听书设置面板':'书签面板'}>
         <div className="panel-head"><h2>{panel==='style'?'阅读设置':panel==='toc'?'章节目录':panel==='find'?'书内搜索':panel==='tts'?'听书设置':'书签和笔记'}</h2><button className="icon" aria-label="关闭侧栏" onClick={()=>setPanel(null)}><X size={18}/></button></div>
         {panel==='tts'&&<TtsSettingsPanel value={ttsSettings} voices={ttsVoices} sleepOption={sleepOption} sleepRemaining={sleepRemaining} onChange={updateTtsSettings} onChangeSleep={updateSleepOption} onTest={testTtsVoice}/>}
-        {panel==='style'&&<><label className="check scope"><input type="checkbox" checked={own} onChange={()=>void switchScope()}/>仅对这本书生效</label><StyleControls value={style} change={changeStyle} reset={()=>changeStyle(defaultStyle)}/></>}
+        {panel==='style'&&<><label className="check scope"><input type="checkbox" checked={own} onChange={()=>void switchScope()}/>仅对这本书生效</label><StyleControls value={style} change={next=>{if(next.theme!==style.theme)localStorage.removeItem('ui-theme-intent');changeStyle(next);}} reset={()=>{localStorage.removeItem('ui-theme-intent');changeStyle(defaultStyle);}}/></>}
         {panel==='toc'&&<>
           <div className="reader-toc-tools">
             <input type="search" placeholder="搜索章节" aria-label="搜索章节" value={tocQuery} onChange={event=>setTocQuery(event.target.value)}/>
@@ -1341,12 +1521,52 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
           {matches?.length===0&&<p className="muted">在已保存的正文中没有找到结果。</p>}
           <div className="results">{matches?.map((item,i)=><button key={i} onClick={()=>{highlightTarget.current=item;void open(item.chapterId,{paragraph:item.paragraph,offset:item.offset,percent:1});}}><b>{displayChinese(item.title,style.script)}</b><small>{displayChinese(item.text,style.script)}</small></button>)}</div></>}
         {panel==='marks'&&<>
-          <button className="secondary" disabled={!chapter?.paragraphs} onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setNote('');}}><Bookmark size={16}/>添加书签</button>
-          {!marks.length&&<Empty title="还没有书签" description="把当前段落保存下来，下次就能跳回这里。"/>}
-          <div className="results">{marks.map(item=><div className="mark" key={item.id}>
-            <button onClick={()=>{setPanel(null);void open(item.chapter_id,{paragraph:item.paragraph,offset:0,percent:1});}}><b>{item.title}</b><small>{item.note||item.quote}</small></button>
-            <button className="icon" aria-label="删除书签" onClick={()=>void api.deleteMark(bookId,item.id).then(setMarks).catch(error=>report(errorText(error)))}><X size={15}/></button>
-          </div>)}</div></>}
+          <div className="marks-toolbar">
+            <button className="secondary" disabled={!chapter?.paragraphs} onClick={()=>{setAutoScroll(false);setMarkAnchor(scroller.current?capture(scroller.current):top);setMarkQuote('');setMarkKind('bookmark');setNote('');}}><Bookmark size={15}/>添加书签</button>
+            <div className="marks-export-actions">
+              <button type="button" className="secondary" disabled={!marks.length} title="复制全部笔记为 Markdown" onClick={()=>void copyMarksMarkdown()}><Copy size={14}/>复制全部 Markdown</button>
+              <button type="button" className="secondary" disabled={!marks.length} title="导出全部笔记为 Markdown 文件" onClick={()=>void exportMarksFile()}><Download size={14}/>导出 Markdown</button>
+            </div>
+          </div>
+          {!!marks.length&&<div className="marks-filter" role="group" aria-label="筛选笔记类型">
+            {([['all','全部'],['highlight','划线'],['bookmark','书签']] as const).map(([id,label])=>
+              <button key={id} type="button" className={marksFilter===id?'active':''} aria-pressed={marksFilter===id} onClick={()=>setMarksFilter(id)}>{label}</button>
+            )}
+          </div>}
+          {!marks.length&&<Empty title="还没有书签" description="把当前段落保存下来，或划选正文添加高亮笔记。"/>}
+          {!!marks.length&&!filteredMarks.length&&<Empty title="当前筛选下暂无记录" description="切换上方筛选查看其他划线或书签。"/>}
+          <div className="results marks-list">{filteredMarks.map(item=><article className={'mark-card mark-kind-'+item.kind} key={item.id}>
+            <button type="button" className="mark-card-head" onClick={()=>{setPanel(null);void open(item.chapter_id,{paragraph:item.paragraph,offset:0,percent:1});}}>
+              <b>{displayChinese(item.title,style.script)}</b>
+              <small>{item.kind==='highlight'?'划线':'书签'}</small>
+            </button>
+            {item.quote&&<button type="button" className={'mark-quote hl-border-'+(item.kind==='highlight'?item.color:'bookmark')} onClick={()=>{setPanel(null);void open(item.chapter_id,{paragraph:item.paragraph,offset:0,percent:1});}}>
+              {displayChinese(item.quote,style.script)}
+            </button>}
+            {editingMarkId===item.id?<div className="mark-edit-box">
+              {item.kind==='highlight'&&<div className="mark-color-dots" role="group" aria-label="选择划线颜色">
+                {MARK_COLORS.map(c=><button key={c.id} type="button" className={'hl-dot hl-dot-'+c.id+(editingMarkColor===c.id?' active':'')} aria-label={'切换为'+c.label} aria-pressed={editingMarkColor===c.id} onClick={()=>setEditingMarkColor(c.id)}/>)}
+              </div>}
+              <textarea rows={3} aria-label="编辑笔记内容" value={editingMarkNote} onChange={event=>setEditingMarkNote(event.target.value)}/>
+              <div className="mark-edit-actions">
+                <button type="button" className="primary" onClick={()=>void saveMarkEdit(item)}><Check size={14}/>保存</button>
+                <button type="button" className="plain" onClick={()=>setEditingMarkId(null)}>取消</button>
+              </div>
+            </div>:<>
+              {item.note&&<p className="mark-note">{item.note}</p>}
+              <div className="mark-actions">
+                <div className="mark-color-dots">
+                  {item.kind==='highlight'&&MARK_COLORS.map(c=><button key={c.id} type="button" className={'hl-dot hl-dot-'+c.id+(item.color===c.id?' active':'')} aria-label={'改为'+c.label} title={'改为'+c.label} aria-pressed={item.color===c.id} onClick={()=>void changeMarkColor(item,c.id)}/>)}
+                </div>
+                <div className="mark-action-btns">
+                  {item.quote&&<button type="button" className="icon" aria-label="复制摘录" title="复制摘录" onClick={()=>void api.copyText(displayChinese(item.quote,style.script)).then(()=>report('已复制摘录')).catch(error=>report(errorText(error)))}><Copy size={14}/></button>}
+                  <button type="button" className="icon" aria-label="编辑笔记" title="编辑笔记" onClick={()=>{setEditingMarkId(item.id);setEditingMarkNote(item.note);setEditingMarkColor(item.color);}}><Pencil size={14}/></button>
+                  <button type="button" className="icon" aria-label="跳转到正文" title="跳转到正文" onClick={()=>{setPanel(null);void open(item.chapter_id,{paragraph:item.paragraph,offset:0,percent:1});}}><LocateFixed size={14}/></button>
+                  <button type="button" className="icon" aria-label="删除书签" title="删除" onClick={()=>{if(editingMarkId===item.id)setEditingMarkId(null);void api.deleteMark(bookId,item.id).then(setMarks).catch(error=>report(errorText(error)));}}><X size={15}/></button>
+                </div>
+              </div>
+            </>}
+          </article>)}</div></>}
       </aside>}
     </div>
     <footer className="reader-bottom">
@@ -1360,30 +1580,64 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
           <input type="range" aria-label="本章进度" min={0} max={100} value={percent} onChange={event=>{const el=scroller.current;if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*Number(event.target.value)/100;}}/>
           <small>{percent}%</small>
         </>:<>
-          <input type="range" aria-label="全书章节进度" min={0} max={Math.max(0,chapters.length-1)} value={scrubChapterIndex??Math.max(0,index)}
-            disabled={chapters.length<=1||busy}
-            onChange={event=>setScrubChapterIndex(Number(event.target.value))}
-            onPointerUp={()=>{if(scrubChapterIndex!==null&&chapters[scrubChapterIndex]&&chapters[scrubChapterIndex].id!==active){const target=chapters[scrubChapterIndex].id;setScrubChapterIndex(null);void open(target);}else setScrubChapterIndex(null);}}
-            onKeyUp={()=>{if(scrubChapterIndex!==null&&chapters[scrubChapterIndex]&&chapters[scrubChapterIndex].id!==active){const target=chapters[scrubChapterIndex].id;setScrubChapterIndex(null);void open(target);}else setScrubChapterIndex(null);}}
-          />
-          <small className="book-scrub-label" title={chapters[scrubChapterIndex??Math.max(0,index)]?.title}>
-            {(scrubChapterIndex??Math.max(0,index))+1}/{chapters.length}
+          <div className="book-scrub-wrap">
+            {scrubChapterIndex!==null&&chapters[scrubChapterIndex]&&<div className="book-scrub-tooltip" role="status" aria-live="polite"
+              style={{'--scrub-pct':`${Math.max(8,Math.min(92,scrubPercent))}%`} as CSSProperties}>
+              <b>{displayChinese(chapters[scrubChapterIndex].title,style.script)}</b>
+              <small>第 {scrubChapterIndex+1} / {chapters.length} 章 · {scrubPercent}% · 按 Esc 取消</small>
+            </div>}
+            <input type="range" aria-label="全书章节进度" min={0} max={Math.max(0,chapters.length-1)} value={activeScrubIndex}
+              disabled={chapters.length<=1||busy}
+              onPointerDown={()=>{scrubCancelled.current=false;}}
+              onChange={event=>{scrubCancelled.current=false;setScrubChapterIndex(Number(event.target.value));}}
+              onPointerUp={commitBookScrub}
+              onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();scrubCancelled.current=true;setScrubChapterIndex(null);}}}
+              onKeyUp={event=>{if(event.key==='Escape')return;if(['Enter','ArrowLeft','ArrowRight','Home','End'].includes(event.key))commitBookScrub();}}
+              onBlur={()=>{if(!scrubCancelled.current&&scrubChapterIndex!==null)commitBookScrub();else setScrubChapterIndex(null);}}
+            />
+          </div>
+          <small className="book-scrub-label" title={chapters[activeScrubIndex]?.title}>
+            {activeScrubIndex+1}/{chapters.length}
           </small>
         </>}
       </div>
       <button className="reader-action" disabled={index<0||index+1>=chapters.length||busy} onClick={()=>go(1)}>下一章<ChevronRight size={18}/></button>
     </footer>
     {selectionMenu&&<div className="selection-popover" role="toolbar" aria-label="划词操作" style={{left:selectionMenu.x,top:selectionMenu.y}} onMouseDown={event=>event.preventDefault()}>
+      <div className="selection-hl-colors" role="group" aria-label="快捷划线颜色">
+        {MARK_COLORS.map(c=><button key={c.id} type="button" className={'hl-dot hl-dot-'+c.id} aria-label={'划线（'+c.label+'）'} title={'使用'+c.label+'划线'} onClick={()=>void quickHighlight(selectionMenu.paragraph,selectionMenu.quote,c.id)}/>)}
+      </div>
       <button type="button" onClick={()=>{void api.copyText(selectionMenu.quote).then(()=>report('已复制选中文字')).catch(error=>report(errorText(error)));setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Copy size={13}/>复制</button>
-      <button type="button" onClick={()=>{setAutoScroll(false);setMarkAnchor({paragraph:selectionMenu.paragraph,offset:0,percent:stableAnchor.current.percent});setMarkQuote(selectionMenu.quote);setNote('');setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Bookmark size={13}/>划线笔记</button>
+      <button type="button" onClick={()=>{setAutoScroll(false);setMarkAnchor({paragraph:selectionMenu.paragraph,offset:0,percent:stableAnchor.current.percent});setMarkQuote(selectionMenu.quote);setMarkKind('highlight');setNote('');setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Bookmark size={13}/>划线笔记</button>
       <button type="button" onClick={()=>{const term=selectionMenu.quote.slice(0,40);setQuery(term);setPanel('find');setSelectionMenu(null);window.getSelection()?.removeAllRanges();void search(term);}}><Search size={13}/>书内搜</button>
       <button type="button" onClick={()=>{startListening(selectionMenu.paragraph);setSelectionMenu(null);window.getSelection()?.removeAllRanges();}}><Volume2 size={13}/>此处听</button>
     </div>}
     {context&&<ContextMenu x={context.x} y={context.y} actions={contextActions} close={()=>setContext(null)}/>}
     {markAnchor&&<Dialog title="添加书签" close={()=>{setMarkAnchor(null);setMarkQuote('');}}>
       <p className="muted">{markQuote||chapter?.paragraphs?.[markAnchor.paragraph]}</p>
+      {markKind==='highlight'&&<div className="mark-dialog-colors" role="group" aria-label="选择划线样式">
+        <span>划线颜色</span>
+        <div className="mark-color-dots">
+          {MARK_COLORS.map(c=><button key={c.id} type="button" className={'hl-dot hl-dot-'+c.id+(markColor===c.id?' active':'')} aria-label={c.label} title={c.label} aria-pressed={markColor===c.id} onClick={()=>setMarkColor(c.id)}/>)}
+        </div>
+      </div>}
       <label className="stack">笔记（可选）<textarea value={note} rows={3} onChange={event=>setNote(event.target.value)}/></label>
       <div className="dialog-actions"><button className="primary" onClick={()=>void addMark()}>保存书签</button></div>
     </Dialog>}
-  </section>;
+  </section>
+  {background&&ttsActive&&<MiniAudiobookBar
+    bookTitle={detail?.book.title??'正在听书'}
+    chapterTitle={displayChinese(chapter?.title??'',style.script)}
+    paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
+    canPrev={ttsNeighbors.prev!==null} canNext={ttsNeighbors.next!==null}
+    rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
+    onTogglePause={togglePauseTts}
+    onPrev={()=>{if(ttsNeighbors.prev!==null)startListening(ttsNeighbors.prev);}}
+    onNext={()=>{if(ttsNeighbors.next!==null)startListening(ttsNeighbors.next);}}
+    onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
+    onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
+    onReturn={()=>selectTab(bookId)}
+    onStop={()=>stopTtsPlayback(false)}
+  />}
+  </>;
 }
