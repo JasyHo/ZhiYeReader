@@ -1,5 +1,5 @@
 import { useEffect,useState,type MouseEvent } from 'react';
-import { ArrowDownToLine, ArrowRight, BookOpen, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Pause, Play, Plus, Radio, RefreshCw, Search, Settings2, Square, Sun, Volume2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, BookOpen, ChevronDown, ChevronUp, Compass, Download, Folder, HardDrive, LibraryBig, List, Moon, Pin, Play, Plus, Radio, RefreshCw, Search, Settings2, Sun, X } from 'lucide-react';
 import { BookPage } from './BookPage';
 import { ImportDialog } from './ImportDialog';
 import { Reader, type BackgroundTts } from './Reader';
@@ -8,11 +8,11 @@ import { SourceManager } from './SourceManager';
 import { ReadingTabs } from './ReadingTabs';
 import { CollectionManager } from './Collections';
 import { ContextMenu, type MenuAction } from './ContextMenu';
-import { Cover, Empty, formatDate, formatSize, StyleControls } from './components';
+import { Cover, Empty, formatDate, formatSize, StyleControls, StyleLivePreview } from './components';
 import { api, defaultStyle,errorText,sourceLabel,type AutomaticBackup,type Book,type Collection,type Job,type JobAction,type OnlineBook,type Preview,type Style } from './types';
 
 type Page='shelf'|'discover'|'online'|'sources'|'downloads'|'settings';
-type Filter='all'|Book['state'];
+type Filter='all'|'updates'|Book['state'];
 const navigation=[
   {id:'shelf',label:'书架',icon:BookOpen},
   {id:'discover',label:'发现',icon:Compass},
@@ -21,9 +21,16 @@ const navigation=[
   {id:'downloads',label:'下载与更新',icon:ArrowDownToLine},
   {id:'settings',label:'设置',icon:Settings2}
 ] as const;
-const filters=[['all','全部'],['reading','在读'],['later','待读'],['finished','已读完']] as const;
+const filters=[['all','全部'],['reading','在读'],['updates','有更/未追平'],['later','待读'],['finished','已读完']] as const;
 const jobLabel={queued:'排队中',running:'下载中',paused:'已暂停',failed:'失败',done:'已保存'};
 const sampleLink='https://www.suduguu.com/157/txt.html#dir';
+
+function bookUnreadCount(book: Book) {
+  if (book.total <= 0) return 0;
+  return book.current_ordinal !== null
+    ? Math.max(0, book.total - book.current_ordinal - 1)
+    : Math.max(0, book.total - book.read_count);
+}
 
 function BookTile({book,open,read,openNew,onContext}:{book:Book;open:()=>void;read:()=>void;openNew:()=>void;onContext:(event:MouseEvent)=>void}) {
   const progressRatio = book.total > 0
@@ -33,22 +40,19 @@ function BookTile({book,open,read,openNew,onContext}:{book:Book;open:()=>void;re
         ? Math.min(100, Math.round((book.read_count / book.total) * 100))
         : 0
     : 0;
-  const unreadCount = book.total > 0
-    ? book.current_ordinal !== null
-      ? Math.max(0, book.total - book.current_ordinal - 1)
-      : Math.max(0, book.total - book.read_count)
-    : 0;
+  const unreadCount = bookUnreadCount(book);
   const statusText = book.current_ordinal !== null
-    ? `${book.pinned ? '已置顶 · ' : ''}读至 ${book.current_ordinal + 1}/${book.total} 章${unreadCount > 0 ? ` · 剩 ${unreadCount} 章` : ' · 已追平'}`
-    : `${book.pinned ? '已置顶 · ' : ''}${book.source === 'web' ? book.saved + ' / ' + book.total + ' 章已离线' : book.total + ' 章 · 可离线阅读'}`;
+    ? (unreadCount > 0 ? `剩 ${unreadCount} 章 · ${progressRatio}%` : `已追平 · ${book.total} 章`)
+    : (book.source === 'web' ? `${book.saved}/${book.total} 章离线` : `${book.total} 章 · 可离线`);
   return <div className="book-tile-wrap" onContextMenu={onContext}>
     <button className="book-tile" onClick={open} aria-label={'打开作品 '+book.title}>
       <div className="tile-cover-box">
         <Cover book={book}/>
+        {Boolean(book.pinned)&&<span className="tile-pin-badge" title="已置顶" aria-label="已置顶"><Pin size={12}/></span>}
         {progressRatio > 0 && <div className="tile-progress-bar" aria-hidden="true"><span style={{ width: progressRatio + '%' }}/></div>}
       </div>
-      <span className="tile-name">{book.title}</span>
-      <small>{book.author||sourceLabel[book.source]}</small>
+      <span className="tile-name" title={book.title}>{book.title}</span>
+      <small className="tile-author">{book.author||sourceLabel[book.source]}</small>
       <small className="tile-status" title={book.current_title ? '读至 ' + book.current_title : undefined}>{statusText}</small>
     </button>
     <div className="tile-floating-actions">
@@ -207,7 +211,7 @@ function SettingsPage({books,report,reload,restored}:{books:Book[];report:(messa
   return <section className="content">
     <div className="page-heading"><h1>设置</h1><p>调整默认排版，管理本机书库。</p></div>
     <div className="setting-columns">
-      <section className="paper-card"><h2>默认阅读样式</h2><StyleControls value={style} change={update} reset={()=>update(defaultStyle)}/></section>
+      <section className="paper-card"><h2>默认阅读样式</h2><StyleLivePreview value={style}/><StyleControls value={style} change={update} reset={()=>update(defaultStyle)}/></section>
       <div className="stack">
         <section className="paper-card"><h2>书库与备份</h2><p className="muted break">{folder}</p>
           <div className="actions"><button className="secondary" onClick={()=>void api.openDataLocation().then(message=>{if(message)report(message);}).catch(error=>report(errorText(error)))}><Folder size={17}/>打开数据目录</button>
@@ -252,6 +256,23 @@ export function App() {
     document.documentElement.dataset.uiTheme=uiTheme;
     localStorage.setItem('ui-theme',uiTheme);
   },[uiTheme]);
+  function toggleUiTheme() {
+    setUiTheme(current=>{
+      const next=current==='dark'?'light':'dark';
+      localStorage.setItem('ui-theme',next);
+      localStorage.setItem('ui-theme-intent',next);
+      window.dispatchEvent(new CustomEvent('zhiye:ui-theme',{detail:next}));
+      return next;
+    });
+  }
+  const [featureCompact,setFeatureCompact]=useState(()=>localStorage.getItem('shelf-feature-compact')==='1');
+  function toggleFeatureCompact() {
+    setFeatureCompact(current=>{
+      const next=!current;
+      localStorage.setItem('shelf-feature-compact',next?'1':'0');
+      return next;
+    });
+  }
   const [knownBooks,setKnownBooks]=useState<Book[]>([]);
   const books=knownBooks.filter(book=>book.shelved);
   const [ready,setReady]=useState(false);
@@ -402,7 +423,12 @@ export function App() {
   const term=query.trim().toLocaleLowerCase();
   const matches=books.filter(book=>!term||[book.title,book.author,book.categories].some(word=>word.toLocaleLowerCase().includes(term)));
   const members=selectedCollection&&new Set(selectedCollection.bookIds);
-  const shelf=matches.filter(book=>(filter==='all'||book.state===filter)&&(!members||members.has(book.id)));
+  const shelf=matches.filter(book=>{
+    if(members&&!members.has(book.id))return false;
+    if(filter==='all')return true;
+    if(filter==='updates')return Boolean(book.new_chapters)||bookUnreadCount(book)>0;
+    return book.state===filter;
+  });
   shelf.sort((a,b)=>b.pinned-a.pinned||(sort==='title'?a.title.localeCompare(b.title,'zh'):sort==='update'?b.updated-a.updated:(b.last_read??b.created)-(a.last_read??a.created)));
   const tags=Array.from(new Set(books.map(book=>book.categories).filter(Boolean)));
   const found=matches.filter(book=>(!tag||book.categories===tag)&&(!origin||book.source===origin));
@@ -412,6 +438,8 @@ export function App() {
   const activeReader=reading??bgReading;
   const readerInBackground=Boolean(!reading&&bgReading);
 
+  const hasMiniBar=Boolean(bgTts&&bgReading);
+
   return <>
     {activeReader&&<Reader key={activeReader.bookId} bookId={activeReader.bookId} startId={activeReader.chapterId}
       report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
@@ -419,7 +447,7 @@ export function App() {
       tabs={opened} selectTab={openReading} closeTab={closeTab}
       exit={()=>leaveReading('shelf')}
       showDetail={()=>leaveReading('detail')}/>}
-    {!reading&&<div className="workspace">
+    {!reading&&<div className={'workspace'+(hasMiniBar?' has-mini-bar':'')}>
     <aside className="app-sidebar">
       <div className="brand"><span><BookOpen size={23}/></span><div>纸页<small>桌面阅读器</small></div></div>
       <button className="primary import-button" onClick={()=>setImportUrl('')}><Plus size={19}/>导入图书</button>
@@ -428,7 +456,7 @@ export function App() {
       </button>)}</nav>
       <div className="sidebar-bottom">
         <button type="button" className="sidebar-theme-toggle" aria-pressed={uiTheme==='dark'}
-          onClick={()=>setUiTheme(current=>current==='dark'?'light':'dark')}>
+          onClick={toggleUiTheme}>
           {uiTheme==='dark'?<Sun size={16}/>:<Moon size={16}/>}<span>{uiTheme==='dark'?'切换日间外观':'切换夜间外观'}</span>
         </button>
         <div className="sidebar-foot"><span className="small-dot"/><span>本机书库<small>{books.length} 本图书</small></span></div>
@@ -455,27 +483,48 @@ export function App() {
             {!!books.length&&<button className="icon view-toggle" aria-label={list?'切换封面视图':'切换列表视图'} onClick={()=>setList(!list)}>{list?<LibraryBig size={21}/>:<List size={22}/>}</button>}
           </div>
         </div>
-        {!term&&!selectedCollection&&<div className="continue-feature">
-          <div className="feature-info">
-            <p>{active?(active.chapter_id?'继续阅读':'最近加入'):'从这里开始'}</p>
-            <h2>{active?.title??'给故事留一页'}</h2>
-            <span>{active?(active.current_title??(active.author||sourceLabel[active.source])):'导入一本自己的书，或打开随软件附带的短篇。'}</span>
-            <div className="actions"><button className="feature-button" onClick={()=>active?openReading(active.id):void addSample()}>{active?(active.chapter_id?'继续阅读':'开始阅读'):'添加示例小说'}<ArrowRight size={18}/></button>
-              {!active&&<button className="feature-link" onClick={()=>setImportUrl('')}>导入自己的书</button>}</div>
+        {!books.length && !term && !selectedCollection ? (
+          <section className="shelf-empty-hero">
+            <div className="shelf-empty-icon" aria-hidden="true"><BookOpen size={34} strokeWidth={1.5}/></div>
+            <h2>{ready?'给故事留一页':'正在打开书库'}</h2>
+            <p>{ready?'导入一本本地 TXT / EPUB，或打开随软件附带的短篇开始阅读。':'请稍候，正在读取本机书库…'}</p>
+            {ready&&<div className="actions">
+              <button className="primary" onClick={()=>void addSample()}>添加示例小说<ArrowRight size={17}/></button>
+              <button className="secondary" onClick={()=>setImportUrl('')}>导入自己的书</button>
+            </div>}
+          </section>
+        ) : <>
+          {!term&&!selectedCollection&&active&&<div className={'continue-feature'+(featureCompact?' compact':'')}>
+            {!featureCompact&&<div className="feature-cover"><Cover book={active}/></div>}
+            <div className="feature-info">
+              <p className="feature-eyebrow">{active.chapter_id?'继续阅读':'最近加入'}</p>
+              <h2 title={active.title}>{active.title}</h2>
+              <span className="feature-meta" title={active.current_title??undefined}>{active.current_title??(active.author||sourceLabel[active.source])}{active.total>0&&active.current_ordinal!==null?` · ${active.current_ordinal+1}/${active.total} 章`:''}</span>
+            </div>
+            <div className="feature-actions">
+              <button className="feature-button" onClick={()=>openReading(active.id)}>{active.chapter_id?'继续阅读':'开始阅读'}<ArrowRight size={16}/></button>
+              <button type="button" className="icon feature-collapse" aria-label={featureCompact?'展开续读卡':'收起续读卡'} title={featureCompact?'展开续读卡':'收起为单行续读条'} onClick={toggleFeatureCompact}>
+                {featureCompact?<ChevronDown size={17}/>:<ChevronUp size={17}/>}
+              </button>
+            </div>
+          </div>}
+          <div className="shelf-toolbar">
+            <div className="filters" aria-label="书架筛选">
+              {filters.map(([id,label])=><button className={filter===id?'active':''} key={id} onClick={()=>setFilter(id)}>{label}</button>)}
+            </div>
+            <div className="shelf-toolbar-right">
+              <label className="toolbar-select">书单<select aria-label="按书单筛选" value={selectedCollection?.id??''} onChange={event=>setCollectionId(event.target.value)}>
+                <option value="">所有图书</option>{collections.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+              </select></label>
+              <button className="plain toolbar-manage" onClick={()=>setManageCollections(true)}>管理书单</button>
+              <label className="toolbar-select sort-label">排序<select aria-label="书架排序" value={sort} onChange={event=>setSort(event.target.value)}>
+                <option value="recent">最近阅读</option><option value="update">最近更新</option><option value="title">按书名</option></select></label>
+            </div>
           </div>
-          {active?<div className="feature-cover"><Cover book={active} large/></div>:
-          <div className="feature-illustration" aria-hidden="true"><i/><i/><i/><BookOpen size={112} strokeWidth={0.65}/></div>}
-        </div>}
-        <div className="section-head shelf-controls"><div className="filters" aria-label="书架筛选">
-          {filters.map(([id,label])=><button className={filter===id?'active':''} key={id} onClick={()=>setFilter(id)}>{label}</button>)}
-        </div><label className="sort-label">排序<select aria-label="书架排序" value={sort} onChange={event=>setSort(event.target.value)}>
-          <option value="recent">最近阅读</option><option value="update">最近更新</option><option value="title">按书名</option></select></label></div>
-        <div className="shelf-collections"><label>书单<select aria-label="按书单筛选" value={selectedCollection?.id??''} onChange={event=>setCollectionId(event.target.value)}>
-          <option value="">所有图书</option>{collections.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label><button className="plain" onClick={()=>setManageCollections(true)}>管理书单</button></div>
-        {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)} read={()=>openReading(book.id)} openNew={()=>openReading(book.id,book.first_new_chapter_id??undefined)} onContext={event=>{event.preventDefault();setShelfMenu({x:event.clientX,y:event.clientY,book});}}/>)}</div>:
-          <Empty title={ready?(selectedCollection?'这个书单里没有符合条件的书':term?'没有匹配的书':'这里还没有图书'):'正在打开书库'}
-            description={selectedCollection?'从作品页把图书加入这个书单。':term?'换一个书名、作者或标签试试。':'导入之后，书会显示在这里。'} action={!term&&!selectedCollection?<button className="secondary" onClick={()=>setImportUrl('')}><Plus size={17}/>导入图书</button>:undefined}/>}
+          {shelf.length ? <div className={'book-grid '+(list?'list-view':'')}>{shelf.map(book=><BookTile key={book.id} book={book} open={()=>setDetail(book.id)} read={()=>openReading(book.id)} openNew={()=>openReading(book.id,book.first_new_chapter_id??undefined)} onContext={event=>{event.preventDefault();setShelfMenu({x:event.clientX,y:event.clientY,book});}}/>)}</div>:
+            <Empty title={ready?(selectedCollection?'这个书单里没有符合条件的书':term?'没有匹配的书':'没有符合筛选条件的书'):'正在打开书库'}
+              description={selectedCollection?'从作品页把图书加入这个书单。':term?'换一个书名、作者或标签试试。':'切换其他筛选条件，或导入新书。'} />}
+        </>}
         {!term&&!selectedCollection&&!!trialBooks.length&&<section className="recent-trials" aria-label="最近试读">
           <div className="section-head"><h2>最近试读</h2><small className="muted">{trialBooks.length} 本未入架，已保留阅读进度</small></div>
           <div className="trial-list">{trialBooks.map(book=><div key={book.id} className="trial-item">
@@ -512,18 +561,6 @@ export function App() {
     {shelfMenu&&<ContextMenu x={shelfMenu.x} y={shelfMenu.y} actions={shelfMenuActions} close={()=>setShelfMenu(null)}/>}
     {(importUrl!==null||sourcePreview)&&<ImportDialog initialUrl={importUrl??''} initialPreview={sourcePreview} close={()=>{setImportUrl(null);setSourcePreview(null);}} done={done} opened={openedPreview}
       batchDone={()=>{setPage('shelf');setDetail(null);setCollectionId('');setFilter('all');setQuery('');reload();}}/>}
-    {bgTts&&bgReading&&<div className="mini-audiobook-bar" role="region" aria-label="后台听书播放条">
-      <Volume2 size={17} className="mini-audiobook-icon"/>
-      <button type="button" className="mini-audiobook-info" title="回到阅读页" onClick={()=>openReading(bgTts.bookId)}>
-        <b>{bgTts.bookTitle}</b>
-        <small>{bgTts.loading?'正在合成语音…':bgTts.paused?'已暂停':'正在听书'}{bgTts.chapterTitle?' · '+bgTts.chapterTitle:''}</small>
-      </button>
-      <div className="actions">
-        <button type="button" className="primary audiobook-play" aria-label={bgTts.paused?'继续听书':'暂停听书'} onClick={bgTts.togglePause}>{bgTts.paused?<Play size={15}/>:<Pause size={15}/>}</button>
-        <button type="button" className="secondary" onClick={()=>openReading(bgTts.bookId)}>回到阅读</button>
-        <button type="button" className="icon" aria-label="结束后台听书" title="停止并关闭听书" onClick={()=>{bgTts.stop();setBgReading(null);setBgTts(null);}}><Square size={14}/></button>
-      </div>
-    </div>}
     </div>}
     {message&&<div className="toast" role="status">{message}<button className="icon" onClick={()=>setMessage('')} aria-label="关闭提示"><X size={16}/></button></div>}
   </>;

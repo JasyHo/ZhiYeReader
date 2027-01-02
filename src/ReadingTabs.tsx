@@ -8,7 +8,7 @@ export function ReadingTabs({ tabs, active, select, close }: {
 }) {
   const selected = useRef<HTMLButtonElement>(null);
   useEffect(()=>{selected.current?.scrollIntoView({block:'nearest',inline:'nearest'});},[active,tabs.length]);
-  if (!tabs.length) return null;
+  if (!tabs.length || (active && tabs.length <= 1)) return null;
   return <nav className="reading-tabs" aria-label="已打开的图书">
     {tabs.map(tab=><div className={'reading-tab'+(tab.id===active?' active':'')} key={tab.id}>
       <button ref={tab.id===active?selected:undefined} type="button" title={tab.title}

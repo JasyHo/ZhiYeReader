@@ -75,6 +75,8 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
   const chapterText=(row:Chapter)=>row.state==='ready'?'已离线':row.state==='failed'?'待重试':'在线';
   const next=chapters.find(row=>!row.read_at);
 
+  const bookCollections=collections.filter(item=>item.bookIds.includes(id));
+
   return <section className="content book-page">
     <button className="plain back-link" onClick={back}><ArrowLeft size={17}/>返回</button>
     <div className="book-hero">
@@ -82,6 +84,9 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
       <div className="book-description">
         <p className="book-source">{sourceLabel[book.source]}{book.categories&&' / '+book.categories}</p>
         <h1>{book.title}</h1><p className="byline">{book.author||'作者未填写'}</p>
+        {!!bookCollections.length&&<div className="book-meta-chips" aria-label="所属书单">
+          {bookCollections.map(item=><span className="collection-chip" key={item.id}>{item.name}</span>)}
+        </div>}
         <div className="book-synopsis"><h2>简介</h2>
           <p className={'synopsis'+(synopsis?'':' muted')}>{synopsis||'暂无简介，可在「编辑书籍」补充。'}</p>
         </div>
@@ -105,7 +110,6 @@ export function BookPage({id,back,deleted,read,report,collections,collectionsCha
     </div>
     <div className="book-tools">
       {Boolean(book.shelved)&&<button className="plain" onClick={()=>setCollectionDialog(true)}>加入书单</button>}
-      {collections.filter(item=>item.bookIds.includes(id)).map(item=><span className="collection-chip" key={item.id}>{item.name}</span>)}
       <label>阅读状态<select value={book.state} onChange={event=>void perform(()=>api.updateBook(id,{state:event.target.value as typeof book.state}))}>
         <option value="reading">在读</option><option value="later">待读</option><option value="finished">已读完</option>
       </select></label>
