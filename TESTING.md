@@ -1,5 +1,13 @@
 # 纸页阅读器验收记录
 
+## 1.8.1 正式发布准备
+
+- 版本与构建：1.8.1 正式发布候选（分支 `feat/wheel-next-and-tts-timeline`）。
+- 修改时间：2027-01-02 20:40；核验时间：2027-01-02 20:41（北京时间）。
+- 修改内容：同步 `package.json` 与 `package-lock.json` 版本号为 1.8.1，按 1.8.0 正式版到 1.8.1 的范围汇总 `CHANGELOG.md` 更新说明，并更新 `README.md` 下载入口与升级测试说明。
+- 核验方式与结果：`npm.cmd run check`（56 项核心测试、类型检查、Vite 构建与版本号一致性校验）、`npm.cmd run test:desktop`（24 组桌面流程）、`node tests/audiobook.cjs`、`node tests/shelf-preview.cjs`、`node tests/smoke-packaged.cjs` 均已通过；用户实机试玩本地打包版本确认滚轮翻章与听书功能正常。正式包由 GitHub Actions `Release Windows` 工作流构建，并用 GitHub 下载的 1.8.0 正式程序验证升级。各项测试使用独立临时书库。
+- 发布范围与证据：作为 1.8.1 发布 PR 的核验记录，详见下方各单项验收记录。
+
 ## 1.8.0 后续开发 · 第三轮自检修复听书缓存键完整性、预取取消竞态与试听叠音
 
 - 版本与构建：基于 1.8.0 的本地开发源码（分支 `feat/wheel-next-and-tts-timeline`）。
