@@ -262,6 +262,10 @@ export function MiniAudiobookBar({
   rate, sleepOption, sleepRemaining,
   onTogglePause, onPrev, onNext, onSeek, onChangeRate, onCycleSleep, onReturn, onStop
 }: MiniBarProps) {
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
+
   const prevEnabled = canPrev ?? (paragraph !== null && paragraph > 0);
   const nextEnabled = canNext ?? (paragraph !== null && paragraph + 1 < totalParagraphs);
   const nextSpeed = () => {
@@ -274,7 +278,17 @@ export function MiniAudiobookBar({
       ? '本章完'
       : formatCountdown(sleepRemaining);
   const safeTotal = Math.max(0.1, totalDuration);
-  const pct = totalDuration > 0 ? Math.max(0, Math.min(100, (currentTime / safeTotal) * 100)) : 0;
+  const displayTime = Math.max(0, Math.min(totalDuration, scrubTime ?? currentTime));
+  const pct = totalDuration > 0 ? Math.max(0, Math.min(100, (displayTime / safeTotal) * 100)) : 0;
+
+  const commitScrub = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    const target = scrubValueRef.current;
+    scrubValueRef.current = null;
+    setScrubTime(null);
+    if (target !== null) onSeek(target);
+  };
 
   return <div className="mini-audiobook-bar" role="region" aria-label="后台听书播放条">
     <div className="mini-audiobook-main">
@@ -290,7 +304,7 @@ export function MiniAudiobookBar({
         <small>
           {loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}
           {chapterTitle ? ' · ' + chapterTitle : ''}
-          {totalDuration > 0 ? ` · ${formatCountdown(currentTime)} / ${formatCountdown(totalDuration)}` : ''}
+          {totalDuration > 0 ? ` · ${formatCountdown(displayTime)} / ${formatCountdown(totalDuration)}` : ''}
         </small>
       </button>
       <div className="mini-audiobook-actions">
@@ -307,11 +321,30 @@ export function MiniAudiobookBar({
         <span className="audiobook-played" style={{ width: `${pct}%` }}/>
       </div>
       <input type="range" className="audiobook-range" aria-label="后台朗读进度" min={0} max={Math.max(0.5, Number(totalDuration.toFixed(2)))} step={0.01}
-        value={Number(Math.min(totalDuration, Math.max(0, currentTime)).toFixed(2))}
+        value={Number(displayTime.toFixed(2))}
+        onPointerDown={() => {
+          draggingRef.current = true;
+          scrubValueRef.current = currentTime;
+          setScrubTime(currentTime);
+        }}
         onChange={event => {
           const next = Number(event.target.value);
-          if (Math.abs(next - currentTime) >= 0.02) onSeek(next);
-        }}/>
+          if (draggingRef.current) {
+            scrubValueRef.current = next;
+            setScrubTime(next);
+          } else {
+            setScrubTime(null);
+            scrubValueRef.current = null;
+            if (Math.abs(next - currentTime) >= 0.02) onSeek(next);
+          }
+        }}
+        onPointerUp={commitScrub}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          scrubValueRef.current = null;
+          setScrubTime(null);
+        }}
+        onBlur={commitScrub}/>
     </div>}
   </div>;
 }
