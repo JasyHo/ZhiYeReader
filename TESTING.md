@@ -1,5 +1,13 @@
 # 纸页阅读器验收记录
 
+## 1.8.0 正式发布准备
+
+- 版本与构建：1.8.0 正式发布候选（分支 `feat/reader-ux-improvements`）。
+- 修改时间：2027-01-02 11:24；核验时间：2027-01-02 11:25（北京时间）。
+- 修改内容：同步 `package.json` 与 `package-lock.json` 版本号为 1.8.0，按 1.7.0 正式版到 1.8.0 的范围汇总 `CHANGELOG.md` 更新说明，并更新 `README.md` 下载入口和升级测试说明。
+- 核验方式与结果：`npm.cmd run check`（55 项核心测试、类型检查与构建）、`npm.cmd run test:desktop`（24 组桌面流程）、`node tests/audiobook.cjs`、`node tests/shelf-preview.cjs`、`node tests/online-sources.cjs`（8 组书源专项）全部通过；离线打包生成本地便携版 `release/1.8.0/ZhiYeReader-win32-x64/` 并通过 `node tests/smoke-packaged.cjs` 实际 EXE 启动、阅读滚动、书单与损坏 EPUB 验收。正式包由 GitHub Actions `Release Windows` 工作流构建，并用 GitHub 下载的 1.7.0 正式程序验证升级。各项测试使用独立临时书库。
+- 发布范围与证据：作为 1.8.0 发布 PR 的核验记录，详见下方各单项验收记录。
+
 ## 1.7.0 后续开发 · 纸感视觉重构、多色划线笔记、日夜双向联动与全书进度气泡（共创第 1 轮）
 
 - 版本与构建：基于 1.7.0 的本地开发源码（分支 `feat/reader-ux-improvements`）。
