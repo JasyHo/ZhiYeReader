@@ -667,8 +667,15 @@ async function run() {
   await button('开启自动滚动').click();
   await waitFor(()=>button('开启自动滚动').isVisible(),'automatic pause at chapter end');
   assert.equal(await page.locator('.reader-article h1').textContent(),'第一章 江邊');
+  const scrollBox=await page.locator('.reader-scroll').boundingBox();
+  assert.ok(scrollBox,'reader scroll container box');
+  await page.mouse.move(scrollBox.x+scrollBox.width/2,scrollBox.y+scrollBox.height/2);
+  await page.locator('.reader-scroll').evaluate(el=>{el.scrollTop=el.scrollHeight-el.clientHeight;});
+  await wait(480);
+  await page.mouse.wheel(0,120);
+  await visible(page.locator('.reader-article h1').getByText('第二章 信紙',{exact:true}));
   await leaveReader();
-  log('自动滚动速度、快捷键暂停、章末停止和原章保留');
+  log('自动滚动速度、快捷键暂停、章末停止和鼠标滚轮进入下一章');
 
   await button('书架',page.getByRole('navigation',{name:'主导航'})).click();
   await button('管理书单').click();
