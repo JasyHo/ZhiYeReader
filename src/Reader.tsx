@@ -6,7 +6,7 @@ import { ReadingTabs, type ReadingTab } from './ReadingTabs';
 import {ContextMenu,type MenuAction} from './ContextMenu';
 import { displayChinese,mapOffset } from '../shared/chinese.mjs';
 import {findOccurrences} from '../shared/find-text.mjs';
-import { applyCleanupRules, cleanTextForSpeech, parseCleanupRules, parsePronunciationRules, splitSpeechChunks } from '../shared/tts-text.mjs';
+import { applyCleanupRules, buildChapterSpeechPlan, cleanTextForSpeech, computeSpeechTimeline, findSegmentAtTime, mergeCachedTimelineRanges, parseCleanupRules, parsePronunciationRules, parseWavDurationSeconds, type SpeechSegment } from '../shared/tts-text.mjs';
 import { readAnchor, restoreAnchor } from './position';
 import { api, defaultStyle, defaultTtsSettings, errorText, type Anchor, type Chapter, type Detail, type Mark, type MarkColor, type MarkKind, type Match, type ReadChapter, type Style, type Theme, type TocOrder, type TtsAudio, type TtsSettings, type TtsVoice } from './types';
 
@@ -46,6 +46,42 @@ function restoreLastLightTheme(backgroundImage: string): Theme {
   const saved = localStorage.getItem('reader-last-light-theme') as Theme | null;
   const candidate: Theme = saved && ['paper', 'white', 'green', 'custom'].includes(saved) ? saved : 'paper';
   return candidate === 'custom' && !backgroundImage ? 'paper' : candidate;
+}
+
+const MAX_TTS_CACHE_BYTES = 48 * 1024 * 1024;
+const MAX_TTS_CACHE_ENTRIES = 300;
+type CachedTtsAudio = { url: string; bytes: number; duration: number | null; touched: number };
+function ttsVoiceSignature(s: TtsSettings) {
+  return `${s.engine}:${s.edgeVoice}:${s.rate}:${s.pronunciationRules}:${s.customUrl}:${s.customFormat}:${s.customModel}:${s.customVoice}:${s.customBody}:${s.customHeaders}:${s.customApiKey}`;
+}
+function ttsCacheKey(chapterId: string, segmentId: number, sig: string, text: string) {
+  return `${chapterId}#${segmentId}#${sig}#${text}`;
+}
+function probeAudioDuration(url: string, bytes: Uint8Array, mimeType: string): Promise<number | null> {
+  const wavDur = parseWavDurationSeconds(bytes);
+  if (wavDur && Number.isFinite(wavDur) && wavDur > 0) return Promise.resolve(wavDur);
+  const fallback = mimeType.includes('mpeg') && bytes.byteLength > 0 ? bytes.byteLength / 6000 : null;
+  return new Promise(resolve => {
+    const probe = new Audio();
+    probe.preload = 'metadata';
+    let settled = false;
+    const done = (val: number | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      probe.onloadedmetadata = null;
+      probe.onerror = null;
+      probe.src = '';
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => done(fallback), 2000);
+    probe.onloadedmetadata = () => {
+      const d = probe.duration;
+      done(Number.isFinite(d) && d > 0 ? d : fallback);
+    };
+    probe.onerror = () => done(fallback);
+    probe.src = url;
+  });
 }
 
 function formatChapterTime(raw: string) {
@@ -99,17 +135,47 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [ttsPaused,setTtsPaused]=useState(false);
   const [ttsLoading,setTtsLoading]=useState(false);
   const [ttsParagraph,setTtsParagraph]=useState<number|null>(null);
+  const [ttsSegmentIndex,setTtsSegmentIndex]=useState<number|null>(null);
+  const [ttsSegmentOffset,setTtsSegmentOffset]=useState(0);
+  const [ttsSegmentDurations,setTtsSegmentDurations]=useState<Record<number,number>>({});
+  const [ttsCachedIds,setTtsCachedIds]=useState<number[]>([]);
   const [ttsNote,setTtsNote]=useState('');
   const [sleepOption,setSleepOption]=useState<SleepOption>('off');
   const [sleepEndsAt,setSleepEndsAt]=useState<number|null>(null);
   const [sleepRemaining,setSleepRemaining]=useState(0);
+  const [ttsUsingSystemState,setTtsUsingSystemState]=useState(false);
   const ttsActiveRef=useRef(false);
   ttsActiveRef.current=ttsActive;
+  const ttsPausedRef=useRef(false);
+  ttsPausedRef.current=ttsPaused;
+  const setTtsActiveSync=useCallback((value:boolean)=>{
+    ttsActiveRef.current=value;
+    setTtsActive(value);
+  },[]);
+  const setTtsPausedSync=useCallback((value:boolean)=>{
+    ttsPausedRef.current=value;
+    setTtsPaused(value);
+  },[]);
   const ttsSession=useRef(0);
   const ttsAudio=useRef<HTMLAudioElement|null>(null);
   const ttsAudioUrl=useRef('');
+  const ttsHeadingUrl=useRef('');
   const ttsTestAudio=useRef<{audio:HTMLAudioElement;url:string}|null>(null);
-  const ttsPrefetch=useRef<{key:string;promise:Promise<TtsAudio>}|null>(null);
+  const ttsAudioCache=useRef<Map<string,CachedTtsAudio>>(new Map());
+  const ttsInflight=useRef<Map<string,Promise<CachedTtsAudio>>>(new Map());
+  const ttsPrefetchInflightKey=useRef('');
+  const ttsCacheBytes=useRef(0);
+  const ttsPrefetchToken=useRef(0);
+  const ttsUsingSystem=useRef(false);
+  const ttsSystemStart=useRef(0);
+  const ttsSegmentIndexRef=useRef<number|null>(null);
+  ttsSegmentIndexRef.current=ttsSegmentIndex;
+  const ttsParagraphRef=useRef<number|null>(null);
+  ttsParagraphRef.current=ttsParagraph;
+  const ttsSegmentOffsetRef=useRef(0);
+  ttsSegmentOffsetRef.current=ttsSegmentOffset;
+  const ttsLastParaClick=useRef<{paragraph:number;time:number}>({paragraph:-1,time:0});
+  const paraPointerDown=useRef<{x:number;y:number;paragraph:number}|null>(null);
   const ttsResumeChapter=useRef<string|null>(null);
   const ttsSettingsRef=useRef(ttsSettings);
   ttsSettingsRef.current=ttsSettings;
@@ -121,6 +187,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   detailRef.current=detail;
   const chapterRef=useRef(chapter);
   chapterRef.current=chapter;
+  const backgroundRef=useRef(background);
+  backgroundRef.current=background;
   const [autoScroll,setAutoScroll]=useState(false);
   const autoScrollResume=useRef<string|null>(null);
   const [immersive,setImmersive]=useState(false);
@@ -129,6 +197,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const [bottomHint,setBottomHint]=useState(false);
   const bottomWheel=useRef<{count:number;time:number}>({count:0,time:0});
   const bottomHintTimer=useRef<number|undefined>(undefined);
+  const lastScrollAt=useRef(0);
+  const lastScrollTop=useRef(0);
+  const lastWheelDownAt=useRef(0);
   const [progressMode,setProgressMode]=useState<'chapter'|'book'>('chapter');
   const [scrubChapterIndex,setScrubChapterIndex]=useState<number|null>(null);
   const scrubCancelled=useRef(false);
@@ -186,20 +257,34 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     }
     return set;
   },[chapter?.id,marks]);
-  const ttsNeighbors=useMemo(()=>{
+  const speechPlan=useMemo(()=>{
+    if(!shown?.length)return [] as SpeechSegment[];
     const rules=parsePronunciationRules(ttsSettings.pronunciationRules);
+    return buildChapterSpeechPlan(shown,rules,ttsSettings.rate,160);
+  },[shown,ttsSettings.pronunciationRules,ttsSettings.rate]);
+  const speechPlanRef=useRef(speechPlan);
+  speechPlanRef.current=speechPlan;
+  const ttsSig=useMemo(()=>ttsVoiceSignature(ttsSettings),[ttsSettings]);
+  const speechTimeline=useMemo(()=>computeSpeechTimeline(speechPlan,ttsSegmentDurations),[speechPlan,ttsSegmentDurations]);
+  const speechTimelineRef=useRef(speechTimeline);
+  speechTimelineRef.current=speechTimeline;
+  const ttsCachedRanges=useMemo(()=>mergeCachedTimelineRanges(speechTimeline,ttsCachedIds),[speechTimeline,ttsCachedIds]);
+  const ttsCurrentTime=useMemo(()=>{
+    if(ttsSegmentIndex===null||ttsSegmentIndex<0||ttsSegmentIndex>=speechTimeline.starts.length)return 0;
+    const dur=speechTimeline.durations[ttsSegmentIndex]??0;
+    return Math.min(speechTimeline.total,speechTimeline.starts[ttsSegmentIndex]+Math.max(0,Math.min(ttsSegmentOffset,dur)));
+  },[speechTimeline,ttsSegmentIndex,ttsSegmentOffset]);
+  const ttsNeighbors=useMemo(()=>{
     let prev:number|null=null;
     let next:number|null=null;
-    if(ttsParagraph!==null&&shown) {
-      for(let i=ttsParagraph-1;i>=0;i--) {
-        if(cleanTextForSpeech(shown[i],rules)) {prev=i;break;}
-      }
-      for(let i=ttsParagraph+1;i<shown.length;i++) {
-        if(cleanTextForSpeech(shown[i],rules)) {next=i;break;}
+    if(ttsParagraph!==null&&speechPlan.length) {
+      for(const seg of speechPlan) {
+        if(seg.paragraph<ttsParagraph)prev=seg.paragraph;
+        else if(seg.paragraph>ttsParagraph) {next=seg.paragraph;break;}
       }
     }
     return {prev,next};
-  },[ttsParagraph,shown,ttsSettings.pronunciationRules]);
+  },[ttsParagraph,speechPlan]);
   const paragraphHits=useMemo(()=>{let id=0;return shown?.map(line=>findOccurrences(line,highlightTerm).map(hit=>({...hit,id:id++})))??[];},[shown,highlightTerm]);
   const occurrences=useMemo(()=>paragraphHits.flatMap((hits,paragraph)=>hits.map(hit=>({...hit,paragraph}))),[paragraphHits]);
   useLayoutEffect(()=>{
@@ -272,39 +357,68 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   const persist=useCallback(()=>{
     window.clearTimeout(timer.current);
     if (closingRef.current || !readyRef.current || !lastChapter.current || !scroller.current) return;
+    if (backgroundRef.current || scroller.current.clientHeight === 0) {
+      void api.progress(bookId,lastChapter.current,stableAnchor.current).catch(error=>report(errorText(error)));
+      return;
+    }
     const anchor=capture(scroller.current);
     stableAnchor.current=anchor;
     void api.progress(bookId,lastChapter.current,anchor).catch(error=>report(errorText(error)));
   },[bookId,capture,report]);
 
+  const cancelTtsPrefetch=useCallback(()=>{
+    ++ttsPrefetchToken.current;
+    if(ttsPrefetchInflightKey.current) {
+      ttsInflight.current.delete(ttsPrefetchInflightKey.current);
+      ttsPrefetchInflightKey.current='';
+    }
+    void api.ttsCancel('prefetch').catch(()=>{});
+  },[]);
+
+  const stopTtsTestAudio=useCallback(()=>{
+    if(ttsTestAudio.current) {
+      ttsTestAudio.current.audio.pause();
+      URL.revokeObjectURL(ttsTestAudio.current.url);
+      ttsTestAudio.current=null;
+    }
+  },[]);
+
   const stopTtsPlayback=useCallback((keepActive=false)=>{
     ++ttsSession.current;
+    cancelTtsPrefetch();
+    stopTtsTestAudio();
+    ttsUsingSystem.current=false;
+    setTtsUsingSystemState(false);
     if(!keepActive)ttsResumeChapter.current=null;
     if(!keepActive||ttsActiveRef.current)window.speechSynthesis?.cancel();
     if(ttsAudio.current) {
       ttsAudio.current.onended=null;
       ttsAudio.current.onerror=null;
+      ttsAudio.current.ontimeupdate=null;
+      ttsAudio.current.onloadedmetadata=null;
       ttsAudio.current.pause();
       ttsAudio.current.src='';
       ttsAudio.current=null;
     }
-    if(ttsAudioUrl.current) {
-      URL.revokeObjectURL(ttsAudioUrl.current);
-      ttsAudioUrl.current='';
+    ttsAudioUrl.current='';
+    if(ttsHeadingUrl.current) {
+      URL.revokeObjectURL(ttsHeadingUrl.current);
+      ttsHeadingUrl.current='';
     }
-    ttsPrefetch.current=null;
     void api.ttsCancel().catch(()=>{});
     setTtsLoading(false);
     if(!keepActive) {
-      setTtsActive(false);
-      setTtsPaused(false);
+      setTtsActiveSync(false);
+      setTtsPausedSync(false);
       setTtsParagraph(null);
+      setTtsSegmentIndex(null);
+      setTtsSegmentOffset(0);
       setTtsNote('');
       setSleepOption('off');
       setSleepEndsAt(null);
       setSleepRemaining(0);
     }
-  },[]);
+  },[cancelTtsPrefetch,setTtsActiveSync,setTtsPausedSync,stopTtsTestAudio]);
 
   useEffect(()=>api.onBeforeClose(async()=>{
     closingRef.current=true;
@@ -313,7 +427,9 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     stopTtsPlayback(false);
     try {
       if(readyRef.current&&lastChapter.current&&scroller.current) {
-        const anchor=nextAnchor.current??capture(scroller.current);
+        const anchor=backgroundRef.current||scroller.current.clientHeight===0
+          ?stableAnchor.current
+          :(nextAnchor.current??capture(scroller.current));
         await api.progress(bookId,lastChapter.current,anchor);
       }
       saveReadingTime();
@@ -328,6 +444,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     setAutoScroll(false);
     setBottomHint(false);
     bottomWheel.current={count:0,time:0};
+    lastScrollAt.current=Date.now();
+    lastScrollTop.current=0;
+    setTtsSegmentIndex(null);
+    setTtsSegmentOffset(0);
     readyRef.current=false;
     const ticket=++lease.current;
     setActive(id);setProblem('');setBusy(true);setChapter(undefined);
@@ -386,6 +506,10 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       live=false;++lease.current;clearInterval(time);clearTimeout(timer.current);clearTimeout(bottomHintTimer.current);
       document.removeEventListener('visibilitychange',hidden);
       stopTtsPlayback(false);
+      for(const entry of ttsAudioCache.current.values()) URL.revokeObjectURL(entry.url);
+      ttsAudioCache.current.clear();
+      ttsInflight.current.clear();
+      ttsCacheBytes.current=0;
       if(ttsTestAudio.current) {
         ttsTestAudio.current.audio.pause();
         URL.revokeObjectURL(ttsTestAudio.current.url);
@@ -429,6 +553,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     const target=nextAnchor.current;
     nextAnchor.current=null;
     applyAnchor(scroller.current,target);
+    lastScrollTop.current=scroller.current.scrollTop;
+    lastScrollAt.current=Date.now();
     readyRef.current=true;
     stableAnchor.current=capture(scroller.current);
     setPercent(stableAnchor.current.percent);
@@ -511,8 +637,19 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
 
   const scroll=()=>{
     setSelectionMenu(null);
-    if (closingRef.current || !readyRef.current || !scroller.current || nextAnchor.current) return;
-    const anchor=capture(scroller.current);
+    const el=scroller.current;
+    if(el) {
+      if(Math.abs(el.scrollTop-lastScrollTop.current)>=1) {
+        lastScrollTop.current=el.scrollTop;
+        lastScrollAt.current=Date.now();
+      }
+      if(el.scrollHeight-el.clientHeight-el.scrollTop>10) {
+        if(bottomHint)setBottomHint(false);
+        bottomWheel.current={count:0,time:0};
+      }
+    }
+    if (closingRef.current || !readyRef.current || !el || nextAnchor.current) return;
+    const anchor=capture(el);
     stableAnchor.current=anchor;setPercent(anchor.percent);
     window.clearTimeout(timer.current);
     timer.current=window.setTimeout(persist,130);
@@ -684,8 +821,40 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     return ()=>{void api.ttsPowerSave(false).catch(()=>{});};
   },[ttsActive,ttsPaused,ttsSettings.preventSleep]);
 
-  const ttsPrefetchKey=(chapterId:string,paragraph:number,chunk:number,s:TtsSettings)=>
-    `${chapterId}:${paragraph}:${chunk}:${s.engine}:${s.edgeVoice}:${s.rate}:${s.pronunciationRules}:${s.customUrl}:${s.customFormat}:${s.customModel}:${s.customVoice}:${s.customBody}:${s.customHeaders}:${s.customApiKey}`;
+  useEffect(()=>{
+    const chapterId=chapter?.id;
+    if(!chapterId||!speechPlan.length||ttsSettings.engine==='system') {
+      setTtsSegmentDurations({});
+      setTtsCachedIds([]);
+      return;
+    }
+    const nextDurations:Record<number,number>={};
+    const nextCached:number[]=[];
+    for(const seg of speechPlan) {
+      const entry=ttsAudioCache.current.get(ttsCacheKey(chapterId,seg.id,ttsSig,seg.text));
+      if(entry) {
+        nextCached.push(seg.id);
+        if(entry.duration&&entry.duration>0)nextDurations[seg.id]=entry.duration;
+      }
+    }
+    setTtsSegmentDurations(nextDurations);
+    setTtsCachedIds(nextCached);
+  },[chapter?.id,speechPlan,ttsSig,ttsSettings.engine]);
+
+  useEffect(()=>{
+    if(!ttsActive||ttsPaused||!ttsUsingSystemState||ttsSegmentIndex===null)return;
+    const id=window.setInterval(()=>{
+      if(!ttsUsingSystem.current||ttsPausedRef.current)return;
+      const segIdx=ttsSegmentIndexRef.current;
+      if(segIdx===null)return;
+      const dur=speechTimelineRef.current.durations[segIdx]??0;
+      const elapsed=Math.max(0,(performance.now()-ttsSystemStart.current)/1000);
+      const next=Math.min(dur,elapsed);
+      ttsSegmentOffsetRef.current=next;
+      setTtsSegmentOffset(next);
+    },200);
+    return ()=>window.clearInterval(id);
+  },[ttsActive,ttsPaused,ttsUsingSystemState,ttsSegmentIndex]);
 
   const shortEngineLabel=(s:TtsSettings,fallback=false)=>{
     if(fallback)return '系统语音（已自动回退）';
@@ -696,44 +865,161 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   };
 
   const scrollToSpoken=useCallback((paragraph:number)=>{
+    const totalParas=shownRef.current?.length??chapterRef.current?.paragraphs?.length??1;
+    const fallbackPercent=totalParas>1?Math.min(100,Math.max(0,Math.round((paragraph/(totalParas-1))*100))):0;
     const container=scroller.current;
-    if(!container)return;
+    if(!container||backgroundRef.current||container.clientHeight===0) {
+      stableAnchor.current={paragraph,offset:0,percent:fallbackPercent};
+      setPercent(fallbackPercent);
+      if(lastChapter.current)void api.progress(bookId,lastChapter.current,stableAnchor.current).catch(()=>{});
+      return;
+    }
     const target=container.querySelector<HTMLElement>(`[data-paragraph="${paragraph}"]`);
     if(!target)return;
     const cRect=container.getBoundingClientRect();
     const tRect=target.getBoundingClientRect();
-    if(tRect.top<cRect.top+60||tRect.bottom>cRect.bottom-110) {
+    if(tRect.top<cRect.top+60||tRect.bottom>cRect.bottom-140) {
       target.scrollIntoView({block:'center',behavior:'smooth'});
     }
-    const maxScroll=Math.max(1,container.scrollHeight-container.clientHeight);
-    const nextPercent=Math.min(100,Math.max(0,Math.round(((target.offsetTop)/maxScroll)*100)));
+    const scrollable=container.scrollHeight-container.clientHeight;
+    const nextPercent=scrollable>8?Math.min(100,Math.max(0,Math.round(((target.offsetTop)/scrollable)*100))):fallbackPercent;
     stableAnchor.current={paragraph,offset:0,percent:nextPercent};
+    setPercent(nextPercent);
+    if(lastChapter.current)void api.progress(bookId,lastChapter.current,stableAnchor.current).catch(()=>{});
+  },[bookId]);
+
+  const wasBackgroundRef=useRef(background);
+  useEffect(()=>{
+    const prev=wasBackgroundRef.current;
+    wasBackgroundRef.current=background;
+    if(prev&&!background) {
+      const frame=window.requestAnimationFrame(()=>{
+        if(ttsActiveRef.current&&ttsParagraphRef.current!==null) {
+          scrollToSpoken(ttsParagraphRef.current);
+        } else if(scroller.current&&readyRef.current) {
+          applyAnchor(scroller.current,stableAnchor.current);
+        }
+      });
+      return ()=>window.cancelAnimationFrame(frame);
+    }
+  },[background,applyAnchor,scrollToSpoken]);
+
+  const evictTtsCache=useCallback((keepUrl?:string)=>{
+    let evictedCurrent=false;
+    const curChapter=chapterRef.current?.id;
+    const curSig=ttsVoiceSignature(ttsSettingsRef.current);
+    while(ttsCacheBytes.current>MAX_TTS_CACHE_BYTES||ttsAudioCache.current.size>MAX_TTS_CACHE_ENTRIES) {
+      let oldestKey='';
+      let oldestTime=Infinity;
+      for(const [k,entry] of ttsAudioCache.current.entries()) {
+        if(entry.url===keepUrl||entry.url===ttsAudioUrl.current)continue;
+        if(entry.touched<oldestTime) {oldestTime=entry.touched;oldestKey=k;}
+      }
+      if(!oldestKey)break;
+      const victim=ttsAudioCache.current.get(oldestKey);
+      if(victim) {
+        URL.revokeObjectURL(victim.url);
+        ttsCacheBytes.current=Math.max(0,ttsCacheBytes.current-victim.bytes);
+      }
+      ttsAudioCache.current.delete(oldestKey);
+      if(curChapter&&oldestKey.startsWith(`${curChapter}#`))evictedCurrent=true;
+    }
+    if(evictedCurrent&&curChapter) {
+      const remaining:number[]=[];
+      for(const seg of speechPlanRef.current) {
+        if(ttsAudioCache.current.has(ttsCacheKey(curChapter,seg.id,curSig,seg.text)))remaining.push(seg.id);
+      }
+      setTtsCachedIds(remaining);
+    }
   },[]);
 
-  const speakParagraph=useCallback((paragraphIndex:number,session:number,chunkIndex=0)=>{
-    if(session!==ttsSession.current)return;
-    const paragraphs=shownRef.current??chapterRef.current?.paragraphs;
+  const recordCachedSegment=useCallback((chapterId:string,sig:string,segId:number,duration:number|null)=>{
+    if(chapterRef.current?.id!==chapterId||ttsVoiceSignature(ttsSettingsRef.current)!==sig)return;
+    setTtsCachedIds(prev=>prev.includes(segId)?prev:[...prev,segId]);
+    if(duration&&Number.isFinite(duration)&&duration>0) {
+      setTtsSegmentDurations(prev=>prev[segId]===duration?prev:{...prev,[segId]:duration});
+    }
+  },[]);
+
+  const ensureSegmentAudio=useCallback((chapterId:string,seg:SpeechSegment,settings:TtsSettings,priority:'play'|'prefetch'):Promise<CachedTtsAudio>=>{
+    const sig=ttsVoiceSignature(settings);
+    const key=ttsCacheKey(chapterId,seg.id,sig,seg.text);
+    const cached=ttsAudioCache.current.get(key);
+    if(cached) {
+      cached.touched=Date.now();
+      return Promise.resolve(cached);
+    }
+    const existing=ttsInflight.current.get(key);
+    if(existing)return existing;
+
+    if(priority==='play') {
+      cancelTtsPrefetch();
+    } else {
+      ttsPrefetchInflightKey.current=key;
+    }
+    const promise=api.ttsSynthesize(seg.text,settings,priority).then((audioData:TtsAudio)=>{
+      const bytes=new Uint8Array(audioData.bytes);
+      const mimeType=audioData.mimeType||'audio/mpeg';
+      const blob=new Blob([bytes],{type:mimeType});
+      const url=URL.createObjectURL(blob);
+      const wavDuration=parseWavDurationSeconds(bytes);
+      const entry:CachedTtsAudio={url,bytes:bytes.byteLength,duration:wavDuration,touched:Date.now()};
+      ttsAudioCache.current.set(key,entry);
+      ttsCacheBytes.current+=bytes.byteLength;
+      evictTtsCache(url);
+      recordCachedSegment(chapterId,sig,seg.id,wavDuration);
+      if(!wavDuration) {
+        void probeAudioDuration(url,bytes,mimeType).then(dur=>{
+          if(dur&&dur>0) {
+            entry.duration=dur;
+            recordCachedSegment(chapterId,sig,seg.id,dur);
+          }
+        });
+      }
+      return entry;
+    }).finally(()=>{
+      if(ttsInflight.current.get(key)===promise)ttsInflight.current.delete(key);
+      if(priority==='prefetch'&&ttsPrefetchInflightKey.current===key)ttsPrefetchInflightKey.current='';
+    });
+    ttsInflight.current.set(key,promise);
+    return promise;
+  },[cancelTtsPrefetch,evictTtsCache,recordCachedSegment]);
+
+  const runPrefetchFrom=useCallback((startIndex:number,session:number)=>{
+    const token=++ttsPrefetchToken.current;
+    const settings=ttsSettingsRef.current;
     const currentChapter=chapterRef.current;
-    if(!paragraphs?.length||!currentChapter) {stopTtsPlayback(false);return;}
+    const plan=speechPlanRef.current;
+    if(settings.engine==='system'||!currentChapter||!plan.length)return;
+    const chapterId=currentChapter.id;
+    const sig=ttsVoiceSignature(settings);
+    const maxEnd=Math.min(plan.length,startIndex+80);
+    void (async()=>{
+      for(let i=startIndex;i<maxEnd;i++) {
+        if(token!==ttsPrefetchToken.current||session!==ttsSession.current||!ttsActiveRef.current||ttsPausedRef.current)return;
+        if(chapterRef.current?.id!==chapterId||ttsVoiceSignature(ttsSettingsRef.current)!==sig)return;
+        const seg=plan[i];
+        const key=ttsCacheKey(chapterId,seg.id,sig,seg.text);
+        if(ttsAudioCache.current.has(key))continue;
+        try {
+          await ensureSegmentAudio(chapterId,seg,settings,'prefetch');
+        } catch {
+          return;
+        }
+        await new Promise(resolve=>window.setTimeout(resolve,35));
+      }
+    })();
+  },[ensureSegmentAudio]);
+
+  const playSegment=useCallback((segmentIndex:number,session:number,initialOffsetSec=0)=>{
+    if(session!==ttsSession.current)return;
+    const plan=speechPlanRef.current;
+    const currentChapter=chapterRef.current;
+    if(!plan.length||!currentChapter) {stopTtsPlayback(false);return;}
 
     const settings=ttsSettingsRef.current;
-    const rules=parsePronunciationRules(settings.pronunciationRules);
 
-    const resolvePlayable=(startPara:number,startChunk:number)=>{
-      let p=startPara;
-      let c=startChunk;
-      while(p<paragraphs.length) {
-        const cleaned=cleanTextForSpeech(paragraphs[p],rules);
-        const chunks=cleaned?splitSpeechChunks(cleaned,160):[];
-        if(chunks.length>c)return {paragraph:p,chunk:c,chunks};
-        p++;
-        c=0;
-      }
-      return null;
-    };
-
-    const current=resolvePlayable(paragraphIndex,chunkIndex);
-    if(!current) {
+    if(segmentIndex>=plan.length) {
       if(sleepOptionRef.current==='chapter') {
         stopTtsPlayback(false);
         setSleepOption('off');
@@ -749,6 +1035,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         if(!list[curPos]?.read_at)void markChapter(currentChapter.id,true);
         ttsResumeChapter.current=nextChapter.id;
         setTtsParagraph(null);
+        setTtsSegmentIndex(null);
+        setTtsSegmentOffset(0);
         setTtsLoading(true);
         setTtsNote('正在切换下一章…');
         void open(nextChapter.id,top,{keepTts:true});
@@ -759,13 +1047,17 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       return;
     }
 
-    const idx=current.paragraph;
-    const chunkIdx=current.chunk;
-    const line=current.chunks[chunkIdx];
-    const nextStep=chunkIdx+1<current.chunks.length?{paragraph:idx,chunk:chunkIdx+1}:{paragraph:idx+1,chunk:0};
-    setTtsParagraph(idx);
-    setTtsPaused(false);
-    if(chunkIdx===0)scrollToSpoken(idx);
+    const safeIdx=Math.max(0,segmentIndex);
+    const seg=plan[safeIdx];
+    const prevPara=ttsParagraphRef.current;
+    setTtsParagraph(seg.paragraph);
+    setTtsSegmentIndex(safeIdx);
+    ttsSegmentIndexRef.current=safeIdx;
+    const clampedInit=Math.max(0,initialOffsetSec);
+    setTtsSegmentOffset(clampedInit);
+    ttsSegmentOffsetRef.current=clampedInit;
+    setTtsPausedSync(false);
+    if(seg.chunk===0||prevPara!==seg.paragraph)scrollToSpoken(seg.paragraph);
 
     const speakWithSystem=(fallback=false)=>{
       if(session!==ttsSession.current)return;
@@ -774,9 +1066,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         report('系统没有可用的语音朗读服务。');
         return;
       }
+      ttsUsingSystem.current=true;
+      setTtsUsingSystemState(true);
+      ttsSystemStart.current=performance.now();
+      setTtsSegmentOffset(0);
+      ttsSegmentOffsetRef.current=0;
       setTtsLoading(false);
       setTtsNote(shortEngineLabel(settings,fallback));
-      const utterance=new SpeechSynthesisUtterance(line);
+      const utterance=new SpeechSynthesisUtterance(seg.text);
       utterance.lang='zh-CN';
       utterance.rate=settings.rate;
       utterance.volume=settings.volume;
@@ -785,7 +1082,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         if(matched)utterance.voice=matched;
       }
       utterance.onend=()=>{
-        if(session===ttsSession.current)speakParagraph(nextStep.paragraph,session,nextStep.chunk);
+        if(session===ttsSession.current)playSegment(safeIdx+1,session,0);
       };
       utterance.onerror=event=>{
         if(session!==ttsSession.current)return;
@@ -801,52 +1098,60 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       return;
     }
 
-    const schedulePrefetch=()=>{
-      const upcoming=resolvePlayable(nextStep.paragraph,nextStep.chunk);
-      if(!upcoming)return;
-      const key=ttsPrefetchKey(currentChapter.id,upcoming.paragraph,upcoming.chunk,settings);
-      if(ttsPrefetch.current?.key===key)return;
-      const promise=api.ttsSynthesize(upcoming.chunks[upcoming.chunk],settings,`prefetch-${session}-${upcoming.paragraph}-${upcoming.chunk}`);
-      promise.catch(()=>{});
-      ttsPrefetch.current={key,promise};
-    };
-
-    const key=ttsPrefetchKey(currentChapter.id,idx,chunkIdx,settings);
-    let audioPromise:Promise<TtsAudio>;
-    if(ttsPrefetch.current?.key===key) {
-      audioPromise=ttsPrefetch.current.promise;
-      ttsPrefetch.current=null;
-    } else {
+    ttsUsingSystem.current=false;
+    setTtsUsingSystemState(false);
+    const sig=ttsVoiceSignature(settings);
+    const key=ttsCacheKey(currentChapter.id,seg.id,sig,seg.text);
+    const isCached=ttsAudioCache.current.has(key);
+    if(!isCached) {
       setTtsLoading(true);
       setTtsNote(shortEngineLabel(settings));
-      audioPromise=api.ttsSynthesize(line,settings,`play-${session}-${idx}-${chunkIdx}`);
     }
 
-    void audioPromise.then(audioData=>{
+    void ensureSegmentAudio(currentChapter.id,seg,settings,'play').then(entry=>{
       if(session!==ttsSession.current)return;
       if(ttsAudio.current) {
         ttsAudio.current.onended=null;
         ttsAudio.current.onerror=null;
+        ttsAudio.current.ontimeupdate=null;
+        ttsAudio.current.onloadedmetadata=null;
         ttsAudio.current.pause();
         ttsAudio.current=null;
       }
-      if(ttsAudioUrl.current) {
-        URL.revokeObjectURL(ttsAudioUrl.current);
-        ttsAudioUrl.current='';
-      }
-      const bytes=new Uint8Array(audioData.bytes);
-      const blob=new Blob([bytes],{type:audioData.mimeType||'audio/mpeg'});
-      const url=URL.createObjectURL(blob);
-      const player=new Audio(url);
+      const player=new Audio(entry.url);
       player.volume=ttsSettingsRef.current.volume;
       ttsAudio.current=player;
-      ttsAudioUrl.current=url;
+      ttsAudioUrl.current=entry.url;
       setTtsLoading(false);
       setTtsNote(shortEngineLabel(settings));
-      schedulePrefetch();
+      let seekApplied=clampedInit<=0.05;
+      const applyPendingSeek=()=>{
+        if(seekApplied)return;
+        const dur=Number.isFinite(player.duration)&&player.duration>0?player.duration:entry.duration;
+        if(dur&&dur>0) {
+          seekApplied=true;
+          const safeOffset=Math.min(clampedInit,Math.max(0,dur-0.05));
+          player.currentTime=safeOffset;
+          ttsSegmentOffsetRef.current=safeOffset;
+          setTtsSegmentOffset(safeOffset);
+        }
+      };
+      player.onloadedmetadata=()=>{
+        if(session!==ttsSession.current)return;
+        if(Number.isFinite(player.duration)&&player.duration>0) {
+          entry.duration=player.duration;
+          recordCachedSegment(currentChapter.id,sig,seg.id,player.duration);
+        }
+        applyPendingSeek();
+      };
+      player.ontimeupdate=()=>{
+        if(session!==ttsSession.current)return;
+        ttsSegmentOffsetRef.current=player.currentTime;
+        setTtsSegmentOffset(player.currentTime);
+      };
       player.onended=()=>{
         if(session!==ttsSession.current)return;
-        speakParagraph(nextStep.paragraph,session,nextStep.chunk);
+        playSegment(safeIdx+1,session,0);
       };
       player.onerror=()=>{
         if(session!==ttsSession.current)return;
@@ -857,7 +1162,11 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
           report('音频播放失败，请检查语音引擎设置。');
         }
       };
-      void player.play().catch(()=>{
+      runPrefetchFrom(safeIdx+1,session);
+      applyPendingSeek();
+      void player.play().then(()=>{
+        if(session===ttsSession.current)applyPendingSeek();
+      }).catch(()=>{
         if(session!==ttsSession.current)return;
         if(settings.engine==='edge'&&settings.autoFallback) {
           speakWithSystem(true);
@@ -875,7 +1184,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       stopTtsPlayback(false);
       report(errorText(error));
     });
-  },[markChapter,open,report,scrollToSpoken,stopTtsPlayback]);
+  },[ensureSegmentAudio,markChapter,open,recordCachedSegment,report,runPrefetchFrom,scrollToSpoken,setTtsPausedSync,stopTtsPlayback]);
 
   const speakChapterHeading=useCallback((titleText:string,session:number,onDone:()=>void)=>{
     if(session!==ttsSession.current)return;
@@ -916,12 +1225,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       if(ttsAudio.current) {
         ttsAudio.current.onended=null;
         ttsAudio.current.onerror=null;
+        ttsAudio.current.ontimeupdate=null;
+        ttsAudio.current.onloadedmetadata=null;
         ttsAudio.current.pause();
         ttsAudio.current=null;
       }
-      if(ttsAudioUrl.current) {
-        URL.revokeObjectURL(ttsAudioUrl.current);
-        ttsAudioUrl.current='';
+      if(ttsHeadingUrl.current) {
+        URL.revokeObjectURL(ttsHeadingUrl.current);
+        ttsHeadingUrl.current='';
       }
       const bytes=new Uint8Array(audioData.bytes);
       const blob=new Blob([bytes],{type:audioData.mimeType||'audio/mpeg'});
@@ -930,6 +1241,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       player.volume=ttsSettingsRef.current.volume;
       ttsAudio.current=player;
       ttsAudioUrl.current=url;
+      ttsHeadingUrl.current=url;
       setTtsLoading(false);
       player.onended=()=>{if(session===ttsSession.current)onDone();};
       player.onerror=()=>{if(session===ttsSession.current)onDone();};
@@ -946,45 +1258,120 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     ttsResumeChapter.current=null;
     const session=++ttsSession.current;
     if(ttsSettingsRef.current.speakChapterTitle&&chapter.title) {
-      speakChapterHeading(displayChinese(chapter.title,style.script),session,()=>speakParagraph(0,session));
+      speakChapterHeading(displayChinese(chapter.title,style.script),session,()=>playSegment(0,session,0));
     } else {
-      speakParagraph(0,session);
+      playSegment(0,session,0);
     }
-  },[chapter?.id,chapter?.title,shown,style.script,speakChapterHeading,speakParagraph]);
+  },[chapter?.id,chapter?.title,shown,style.script,speakChapterHeading,playSegment]);
 
   const startListening=useCallback((fromParagraph?:number)=>{
-    if(!chapterRef.current?.paragraphs)return;
+    const plan=speechPlanRef.current;
+    if(!chapterRef.current?.paragraphs||!plan.length)return;
     setAutoScroll(false);
     stopTtsPlayback(true);
-    setTtsActive(true);
-    setTtsPaused(false);
+    setTtsActiveSync(true);
+    setTtsPausedSync(false);
     const startIdx=Math.max(0,fromParagraph??stableAnchor.current.paragraph);
+    let segIdx=plan.findIndex(seg=>seg.paragraph>=startIdx);
+    if(segIdx<0)segIdx=fromParagraph===undefined?plan.length-1:-1;
+    if(segIdx<0)return;
     const session=++ttsSession.current;
-    speakParagraph(startIdx,session);
-  },[speakParagraph,stopTtsPlayback]);
+    playSegment(segIdx,session,0);
+  },[playSegment,setTtsActiveSync,setTtsPausedSync,stopTtsPlayback]);
+
+  const seekTtsToTime=useCallback((targetSec:number)=>{
+    const plan=speechPlanRef.current;
+    const timeline=speechTimelineRef.current;
+    if(!plan.length||timeline.total<=0)return;
+    let {segmentIndex,offsetSec}=findSegmentAtTime(timeline,targetSec);
+    const curSeg=ttsSegmentIndexRef.current;
+    const curTime=curSeg!==null&&curSeg>=0&&curSeg<timeline.starts.length
+      ?timeline.starts[curSeg]+Math.max(0,Math.min(ttsSegmentOffsetRef.current,timeline.durations[curSeg]??0))
+      :0;
+    const isSystem=ttsSettingsRef.current.engine==='system'||ttsUsingSystem.current;
+    if(isSystem&&curSeg!==null&&segmentIndex===curSeg) {
+      if(targetSec>curTime+0.2&&curSeg+1<plan.length) {
+        segmentIndex=curSeg+1;
+        offsetSec=0;
+      } else if(targetSec<curTime-0.2&&ttsSegmentOffsetRef.current<1.5&&curSeg>0) {
+        segmentIndex=curSeg-1;
+        offsetSec=0;
+      }
+    }
+    if(
+      ttsActiveRef.current&&
+      segmentIndex===curSeg&&
+      ttsAudio.current&&
+      ttsAudio.current.src&&
+      !ttsUsingSystem.current
+    ) {
+      const dur=Number.isFinite(ttsAudio.current.duration)&&ttsAudio.current.duration>0
+        ?ttsAudio.current.duration
+        :(timeline.durations[segmentIndex]??0);
+      const safeOffset=Math.max(0,Math.min(offsetSec,Math.max(0,dur-0.05)));
+      ttsAudio.current.currentTime=safeOffset;
+      ttsSegmentOffsetRef.current=safeOffset;
+      setTtsSegmentOffset(safeOffset);
+      return;
+    }
+    setAutoScroll(false);
+    stopTtsPlayback(true);
+    setTtsActiveSync(true);
+    setTtsPausedSync(false);
+    const session=++ttsSession.current;
+    playSegment(segmentIndex,session,offsetSec);
+  },[playSegment,setTtsActiveSync,setTtsPausedSync,stopTtsPlayback]);
+
+  const seekTtsByDelta=useCallback((deltaSec:number)=>{
+    const timeline=speechTimelineRef.current;
+    const segIdx=ttsSegmentIndexRef.current;
+    const current=segIdx!==null&&segIdx>=0&&segIdx<timeline.starts.length
+      ?timeline.starts[segIdx]+Math.max(0,Math.min(ttsSegmentOffsetRef.current,timeline.durations[segIdx]??0))
+      :0;
+    seekTtsToTime(current+deltaSec);
+  },[seekTtsToTime]);
+
+  const resolveTimeParagraph=useCallback((sec:number)=>{
+    const plan=speechPlanRef.current;
+    if(!plan.length)return null;
+    const {segmentIndex}=findSegmentAtTime(speechTimelineRef.current,sec);
+    return plan[segmentIndex]?.paragraph??null;
+  },[]);
 
   const togglePauseTts=useCallback(()=>{
     if(!ttsActive)return;
     if(ttsPaused) {
-      if(ttsAudio.current&&ttsAudio.current.paused&&ttsAudio.current.src) {
-        setTtsPaused(false);
+      stopTtsTestAudio();
+      if(ttsAudio.current&&ttsAudio.current.paused&&ttsAudio.current.src&&!ttsUsingSystem.current) {
+        setTtsPausedSync(false);
+        const curSeg=ttsSegmentIndexRef.current;
+        if(curSeg!==null)runPrefetchFrom(curSeg+1,ttsSession.current);
         void ttsAudio.current.play().catch(()=>startListening(ttsParagraph??stableAnchor.current.paragraph));
+        return;
+      }
+      if(ttsSegmentIndexRef.current!==null) {
+        const session=++ttsSession.current;
+        setTtsPausedSync(false);
+        playSegment(ttsSegmentIndexRef.current,session,0);
         return;
       }
       startListening(ttsParagraph??stableAnchor.current.paragraph);
       return;
     }
-    if(ttsAudio.current&&!ttsAudio.current.paused) {
+    cancelTtsPrefetch();
+    if(ttsAudio.current&&!ttsAudio.current.paused&&!ttsUsingSystem.current) {
       ttsAudio.current.pause();
-      setTtsPaused(true);
+      setTtsPausedSync(true);
       return;
     }
     ++ttsSession.current;
+    ttsUsingSystem.current=false;
+    setTtsUsingSystemState(false);
     window.speechSynthesis?.cancel();
     void api.ttsCancel().catch(()=>{});
     setTtsLoading(false);
-    setTtsPaused(true);
-  },[ttsActive,ttsPaused,ttsParagraph,startListening]);
+    setTtsPausedSync(true);
+  },[cancelTtsPrefetch,ttsActive,ttsPaused,ttsParagraph,playSegment,runPrefetchFrom,setTtsPausedSync,startListening,stopTtsTestAudio]);
 
   const toggleTtsShortcut=useCallback(()=>{
     if(!chapterRef.current?.paragraphs)return;
@@ -1004,18 +1391,24 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
       prev.customModel!==next.customModel||prev.customVoice!==next.customVoice||prev.customBody!==next.customBody||
       prev.customHeaders!==next.customHeaders||prev.customApiKey!==next.customApiKey;
     if(discreteChanged||textChanged) {
-      ttsPrefetch.current=null;
+      cancelTtsPrefetch();
     }
     if(discreteChanged&&ttsActive&&!ttsPaused&&ttsParagraph!==null) {
       if(next.engine==='custom'&&!next.customUrl.trim()) {
         stopTtsPlayback(true);
-        setTtsPaused(true);
+        setTtsPausedSync(true);
         setTtsNote('请先填写自定义 TTS 地址');
+      } else if(prev.pronunciationRules===next.pronunciationRules&&ttsSegmentIndexRef.current!==null) {
+        stopTtsPlayback(true);
+        setTtsActiveSync(true);
+        setTtsPausedSync(false);
+        const session=++ttsSession.current;
+        playSegment(ttsSegmentIndexRef.current,session,0);
       } else {
         startListening(ttsParagraph);
       }
     }
-  },[report,ttsActive,ttsPaused,ttsParagraph,startListening,stopTtsPlayback]);
+  },[cancelTtsPrefetch,report,ttsActive,ttsPaused,ttsParagraph,playSegment,setTtsActiveSync,setTtsPausedSync,startListening,stopTtsPlayback]);
 
   const testTtsVoice=useCallback(async(settings:TtsSettings)=>{
     const sampleText='纸页阅读器听书功能，当前语音测试正常。';
@@ -1305,19 +1698,28 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
   ]:[];
   const index=chapters.findIndex(item=>item.id===active);
   const handleWheel=(event:WheelEvent<HTMLDivElement>)=>{
-    if(style.mode!=='scroll'||busy||!chapter?.paragraphs||index<0||index+1>=chapters.length)return;
+    if(busy||!chapter?.paragraphs||index<0||index+1>=chapters.length)return;
     const el=scroller.current;
     if(!el)return;
-    if(event.deltaY<0||el.scrollTop<el.scrollHeight-el.clientHeight-2) {
+    const remaining=el.scrollHeight-el.clientHeight-el.scrollTop;
+    if(event.deltaY<0||remaining>8) {
       if(bottomHint)setBottomHint(false);
       bottomWheel.current={count:0,time:0};
       return;
     }
     if(event.deltaY<=0)return;
     const now=Date.now();
+    const settledAtBottom=now-lastScrollAt.current>=420&&now-lastWheelDownAt.current>=320&&event.deltaY>=30;
+    lastWheelDownAt.current=now;
+    if(settledAtBottom) {
+      bottomWheel.current={count:0,time:0};
+      setBottomHint(false);
+      go(1);
+      return;
+    }
     const prev=bottomWheel.current;
     if(prev.count>0&&now-prev.time<120)return;
-    const count=now-prev.time<1500?prev.count+1:1;
+    const count=now-prev.time<1800?prev.count+1:1;
     bottomWheel.current={count,time:now};
     if(count>=2) {
       bottomWheel.current={count:0,time:0};
@@ -1326,7 +1728,7 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     } else {
       setBottomHint(true);
       window.clearTimeout(bottomHintTimer.current);
-      bottomHintTimer.current=window.setTimeout(()=>{setBottomHint(false);bottomWheel.current={count:0,time:0};},1600);
+      bottomHintTimer.current=window.setTimeout(()=>{setBottomHint(false);bottomWheel.current={count:0,time:0};},1800);
     }
   };
   const handlePageClick=(event:MouseEvent<HTMLDivElement>)=>{
@@ -1427,7 +1829,24 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
             const bookmarked=chapterBookmarks.has(i);
             const paraClass=[ttsActive&&ttsParagraph===i?'reading-spoken':'',divider?'scene-divider':'',bookmarked?'has-bookmark':''].filter(Boolean).join(' ')||undefined;
             return <p key={i} data-paragraph={i} className={paraClass}
-            onDoubleClick={()=>{if(ttsActive&&!divider)startListening(i);}}
+            title={ttsActive&&!divider?'点击从本段开始朗读':undefined}
+            onMouseDown={event=>{
+              if(event.button===0)paraPointerDown.current={x:event.clientX,y:event.clientY,paragraph:i};
+            }}
+            onClick={event=>{
+              if(!ttsActive||divider||selectionMenu||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+              const target=event.target as HTMLElement|null;
+              if(target?.closest('button,a,.reader-highlight-mark'))return;
+              const down=paraPointerDown.current;
+              paraPointerDown.current=null;
+              if(down&&Math.hypot(event.clientX-down.x,event.clientY-down.y)>6)return;
+              if(window.getSelection()?.toString().trim())return;
+              event.stopPropagation();
+              const now=Date.now();
+              if(ttsLastParaClick.current.paragraph===i&&now-ttsLastParaClick.current.time<400)return;
+              ttsLastParaClick.current={paragraph:i,time:now};
+              startListening(i);
+            }}
             onContextMenu={event=>{
             event.preventDefault();setAutoScroll(false);setSelectionMenu(null);
             const selection=window.getSelection(),anchor=selection?.anchorNode;
@@ -1443,11 +1862,14 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
               onClick={()=>void markChapter(chapter.id,!chapters[index]?.read_at)}>{chapters[index]?.read_at?'标为未读':'标为已读'}</button>
             {index+1<chapters.length && <button className="primary" disabled={busy} onClick={()=>go(1)}>下一章<ArrowRight size={17}/></button>}
           </div>
-          {bottomHint&&index+1<chapters.length&&<p className="wheel-next-hint" role="status">再向下滚动一次进入下一章</p>}
         </article>}
       </div>
+      {bottomHint&&index+1<chapters.length&&<div className="wheel-next-hint" role="status">再向下滚动一次进入下一章</div>}
       {ttsActive&&<AudiobookBar
         paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
+        currentTime={ttsCurrentTime} totalDuration={speechTimeline.total}
+        cachedRanges={ttsCachedRanges} cachedCount={ttsCachedIds.length} totalSegments={ttsSettings.engine==='system'?0:speechPlan.length}
+        resolveTimeParagraph={resolveTimeParagraph}
         canPrev={ttsNeighbors.prev!==null} canNext={ttsNeighbors.next!==null}
         note={ttsNote} rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
         settingsOpen={panel==='tts'}
@@ -1456,6 +1878,8 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
         onTogglePause={togglePauseTts}
         onPrev={()=>{if(ttsNeighbors.prev!==null)startListening(ttsNeighbors.prev);}}
         onNext={()=>{if(ttsNeighbors.next!==null)startListening(ttsNeighbors.next);}}
+        onSeek={seekTtsToTime}
+        onSkipBy={seekTtsByDelta}
         onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
         onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
         onToggleSettings={()=>togglePanel('tts')}
@@ -1629,11 +2053,13 @@ export function Reader({bookId,startId,tabs,selectTab,closeTab,exit,showDetail,r
     bookTitle={detail?.book.title??'正在听书'}
     chapterTitle={displayChinese(chapter?.title??'',style.script)}
     paused={ttsPaused} loading={ttsLoading} paragraph={ttsParagraph} totalParagraphs={shown?.length??0}
+    currentTime={ttsCurrentTime} totalDuration={speechTimeline.total}
     canPrev={ttsNeighbors.prev!==null} canNext={ttsNeighbors.next!==null}
     rate={ttsSettings.rate} sleepOption={sleepOption} sleepRemaining={sleepRemaining}
     onTogglePause={togglePauseTts}
     onPrev={()=>{if(ttsNeighbors.prev!==null)startListening(ttsNeighbors.prev);}}
     onNext={()=>{if(ttsNeighbors.next!==null)startListening(ttsNeighbors.next);}}
+    onSeek={seekTtsToTime}
     onChangeRate={rate=>updateTtsSettings({...ttsSettings,rate})}
     onCycleSleep={()=>updateSleepOption(nextSleepOption(sleepOption))}
     onReturn={()=>selectTab(bookId)}

@@ -128,6 +128,29 @@ async function run() {
     await bar.getByRole('button', { name: '上一段', exact: true }).click();
     await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '跳过分隔行切回第2段');
 
+    // 直接单击正文段落应立即跳转到该段朗读
+    await page.locator('p[data-paragraph="3"]').click();
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '3', '单击正文第4段直接朗读');
+
+    // 进度条与 ±15s 控制按钮可见且可拖动时间轴定位段落
+    const timelineSlider = bar.getByRole('slider', { name: '本章朗读进度' });
+    await timelineSlider.waitFor({ state: 'visible' });
+    const maxSec = Number(await timelineSlider.getAttribute('max'));
+    assert.ok(maxSec > 0, '本章朗读总时长大于 0');
+    await timelineSlider.fill(String(Math.max(0.1, Number((maxSec - 0.2).toFixed(1)))));
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '4', '拖动朗读进度条跳到末尾段落');
+    await bar.getByRole('button', { name: '后退 15 秒', exact: true }).click();
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '后退 15 秒回到首段');
+    // 进度条聚焦后支持键盘方向键 ±5s 步进与 Home/End
+    await timelineSlider.focus();
+    await page.keyboard.press('End');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '4', 'End 键跳到章末段落');
+    await page.keyboard.press('Home');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', 'Home 键回到章首首段');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) !== '1', '方向键右箭头步进跳出首段');
+
     // 右键最后一段选择「从这里开始听」
     await page.locator('p[data-paragraph="4"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '从这里开始听', exact: true }).click();
@@ -187,6 +210,19 @@ async function run() {
     assert.match(await page.locator('.reader-article h1').innerText(), /第2章 远行/u);
     console.log('PASS 定时关闭（播完本章）自动停止');
 
+    // 4.5 验证音频缓存复用：在已播过的第 2 章重新朗读并点击段落回跳，不应重复请求 TTS 合成
+    const ch2FirstHitsBefore = ttsHits.filter(hit => hit.body.includes('第二章第一段')).length;
+    assert.ok(ch2FirstHitsBefore >= 1, '第 2 章首段已完成过合成');
+    await page.getByRole('button', { name: '朗读', exact: true }).click();
+    await bar.waitFor({ state: 'visible' });
+    await waitFor(async () => (await bar.innerText()).includes('已缓存 2/2'), '复用已缓存整章音频');
+    await page.locator('p[data-paragraph="0"]').click();
+    await wait(160);
+    const ch2FirstHitsAfter = ttsHits.filter(hit => hit.body.includes('第二章第一段')).length;
+    assert.equal(ch2FirstHitsAfter, ch2FirstHitsBefore, '跳回已朗读段落直接命中缓存，不重复合成');
+    await bar.getByRole('button', { name: '结束听书', exact: true }).click();
+    console.log('PASS 整章朗读音频缓存复用与回跳零等待');
+
     // 5. 切换为 Edge 语音（测试环境无外网），验证自动回退系统语音、离开阅读页后台迷你条续播及结束重置定时
     await ttsPanel.getByLabel('语音引擎').selectOption('edge');
     await page.evaluate(() => { window.__spoken = []; });
@@ -198,8 +234,10 @@ async function run() {
     const miniBar = page.getByRole('region', { name: '后台听书播放条' });
     await miniBar.waitFor({ state: 'visible' });
     assert.match(await miniBar.innerText(), /听书测试/u);
+    await miniBar.getByRole('button', { name: '下一段', exact: true }).click();
     await miniBar.getByRole('button', { name: '回到阅读', exact: true }).click();
     await bar.waitFor({ state: 'visible' });
+    await waitFor(async () => (await page.locator('p.reading-spoken').getAttribute('data-paragraph')) === '1', '后台切换段落后回到阅读页仍定位到新段落');
     await ttsPanel.getByLabel('定时关闭选项').selectOption('15');
     await bar.getByRole('button', { name: '结束听书', exact: true }).click();
     assert.equal(await ttsPanel.getByLabel('定时关闭选项').inputValue(), 'off');

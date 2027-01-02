@@ -368,6 +368,9 @@ export function App() {
     reload();
   }
   function restoreLibrary() {
+    bgTts?.stop();
+    setBgReading(null);
+    setBgTts(null);
     reload();reloadCollections();setCollectionId('');
     void api.workspaceTabs().then(setTabIds).catch(error=>report(errorText(error)));
   }
@@ -474,7 +477,10 @@ export function App() {
       </div>
       <div className="screen" key={detail??page}>
       {detail ? <BookPage key={detail} id={detail} back={()=>{setDetail(null);reload();}} report={report} tocOrder={tocOrder} changeTocOrder={changeTocOrder}
-        deleted={()=>{setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();}}
+        deleted={()=>{
+          if(bgReading?.bookId===detail) {bgTts?.stop();setBgReading(null);setBgTts(null);}
+          setTabIds(ids=>ids.filter(id=>id!==detail));setDetail(null);setPage('shelf');setQuery('');reload();reloadCollections();
+        }}
         read={chapterId=>openReading(detail,chapterId)} collections={collections} collectionsChanged={setCollections} shelfChanged={reload}/>:
       page==='shelf'?<section className="content shelf-page">
         <div className="page-heading shelf-heading"><div><h1>我的书架</h1><p>{books.length} 本图书{books.length?'，随时接着读。':'，等你加入第一本。'}</p></div>

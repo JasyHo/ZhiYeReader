@@ -218,3 +218,67 @@ test('听书文本处理：纯符号行跳过、读音替换与长段按句切�
   assert.ok(chunks.every(chunk => chunk.length <= 120));
   assert.equal(chunks.join(''), longText);
 });
+
+test('听书时间轴：整章分段计划、时长估算、寻址、缓存区间合并与 WAV 时长解析', async () => {
+  const {
+    parsePronunciationRules,
+    estimateSpeechSeconds,
+    buildChapterSpeechPlan,
+    computeSpeechTimeline,
+    findSegmentAtTime,
+    mergeCachedTimelineRanges,
+    parseWavDurationSeconds
+  } = await import('../shared/tts-text.mjs');
+
+  const rules = parsePronunciationRules('尉迟=郁迟');
+  const plan = buildChapterSpeechPlan([
+    '---------',
+    '尉迟推开了书店的门。',
+    '***',
+    '窗外雨声渐密，灯光柔和。',
+    '第三段正文继续推进剧情。'
+  ], rules, 1);
+
+  assert.equal(plan.length, 3);
+  assert.deepEqual(plan.map(s => s.paragraph), [1, 3, 4]);
+  assert.equal(plan[0].text, '郁迟推开了书店的门。');
+  assert.ok(estimateSpeechSeconds('你好世界', 2) < estimateSpeechSeconds('你好世界', 1));
+
+  const timeline = computeSpeechTimeline(plan, { 0: 4, 1: 6, 2: 10 });
+  assert.deepEqual(timeline.starts, [0, 4, 10]);
+  assert.deepEqual(timeline.durations, [4, 6, 10]);
+  assert.equal(timeline.total, 20);
+
+  assert.deepEqual(findSegmentAtTime(timeline, 0), { segmentIndex: 0, offsetSec: 0 });
+  assert.deepEqual(findSegmentAtTime(timeline, 5.5), { segmentIndex: 1, offsetSec: 1.5 });
+  assert.deepEqual(findSegmentAtTime(timeline, 19.9), { segmentIndex: 2, offsetSec: 9.9 });
+  assert.equal(findSegmentAtTime(timeline, 999).segmentIndex, 2);
+
+  const ranges = mergeCachedTimelineRanges(timeline, [0, 2]);
+  assert.equal(ranges.length, 2);
+  assert.ok(Math.abs(ranges[0].start - 0) < 0.01 && Math.abs(ranges[0].end - 20) < 0.01);
+  assert.ok(Math.abs(ranges[1].start - 50) < 0.01 && Math.abs(ranges[1].end - 100) < 0.01);
+  const merged = mergeCachedTimelineRanges(timeline, [0, 1, 2]);
+  assert.equal(merged.length, 1);
+  assert.ok(Math.abs(merged[0].end - 100) < 0.01);
+
+  // 构造 1.5 秒 8kHz 16-bit mono PCM WAV
+  const sampleRate = 8000;
+  const dataSize = sampleRate * 2 * 1.5;
+  const wav = Buffer.alloc(44 + dataSize);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + dataSize, 4);
+  wav.write('WAVE', 8);
+  wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(dataSize, 40);
+  assert.equal(parseWavDurationSeconds(wav), 1.5);
+  assert.equal(parseWavDurationSeconds(Buffer.from('not-a-wav-buffer')), null);
+});

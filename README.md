@@ -4,13 +4,13 @@ Windows x64 桌面小说阅读器。从 [GitHub Releases](https://github.com/Jas
 
 ## 下载版本
 
-**[下载 1.8.0 正式版（Windows x64 ZIP）](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.8.0/ZhiYeReader-1.8.0-win32-x64.zip)** · [更新说明](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.8.0) · [SHA-256 校验文件](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.8.0/ZhiYeReader-1.8.0-win32-x64.zip.sha256)
+**[下载 1.8.1 正式版（Windows x64 ZIP）](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.8.1/ZhiYeReader-1.8.1-win32-x64.zip)** · [更新说明](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.8.1) · [SHA-256 校验文件](https://github.com/JasyHo/ZhiYeReader/releases/download/v1.8.1/ZhiYeReader-1.8.1-win32-x64.zip.sha256)
 
-升级前请在设置中导出书库备份并退出旧版。将 ZIP 解压到新目录，再打开其中的 `ZhiYeReader.exe`。1.8.0 首次打开已有书库前也会创建自动备份。
+升级前请在设置中导出书库备份并退出旧版。将 ZIP 解压到新目录，再打开其中的 `ZhiYeReader.exe`。1.8.1 首次打开已有书库前也会创建自动备份。
 
-1.8.0 全面升级纸感视觉与阅读心流：新增全局夜间外观与日夜双向联动、立体纸装书衣、可折叠紧凑书架与一键查更、沉浸阅读与全书进度章节气泡、划词四色优雅划线与 Markdown 笔记导出、后台三段迷你听书条与换章报题、实时纸页预览及正文净化规则，并修复听书与追更相关 7 项问题。
+1.8.1 重点优化阅读滚轮换章与听书操控体验：修复章末鼠标滚轮进入下一章在滚动／逐屏及高 DPI 下的触发问题；听书新增整章朗读时间进度条、±15 秒快进快退、后台预合成整章音频缓存（回跳零等待）与听书模式下单击正文段落直接跳读，并完善后台听书进度同步、清理与离线回退细节。
 
-历史版本仍可从 [1.7.0 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.7.0)、[1.6.2 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.2)、[1.6.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.1)、[1.6.1 本地试用包归档](https://github.com/JasyHo/ZhiYeReader/releases/tag/archive/v1.6.1-local-ed4a8c3)、[1.6.0 本地试用包归档](https://github.com/JasyHo/ZhiYeReader/releases/tag/archive/v1.6.0-local-bba46b6)、[1.5.0 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1)、[1.4.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1)和[旧版程序归档](docs/releases/index.json)下载。
+历史版本仍可从 [1.8.0 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.8.0)、[1.7.0 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.7.0)、[1.6.2 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.2)、[1.6.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.6.1)、[1.6.1 本地试用包归档](https://github.com/JasyHo/ZhiYeReader/releases/tag/archive/v1.6.1-local-ed4a8c3)、[1.6.0 本地试用包归档](https://github.com/JasyHo/ZhiYeReader/releases/tag/archive/v1.6.0-local-bba46b6)、[1.5.0 搜书试用版](https://github.com/JasyHo/ZhiYeReader/releases/tag/1.5.0-search-trial-86abfd1)、[1.4.1 正式版](https://github.com/JasyHo/ZhiYeReader/releases/tag/v1.4.1)和[旧版程序归档](docs/releases/index.json)下载。
 
 [推送、更新和回滚规范](docs/RELEASE_WORKFLOW.md) · [版本清单](docs/releases/index.json) · [更新记录](CHANGELOG.md) · [GitHub 配置与验收](docs/GITHUB_SETUP.md)
 
@@ -67,10 +67,10 @@ npm.cmd run test:desktop
 node tests/online-sources.cjs
 npm.cmd run package:win
 node tests/smoke-packaged.cjs
-node tests/upgrade.cjs --from=1.7.0
+node tests/upgrade.cjs --from=1.8.0
 ```
 
-跨版本测试前，将上一正式版的程序 ZIP 校验后解压至 `release/1.7.0/`，目录中应包含 `ZhiYeReader-win32-x64/ZhiYeReader.exe`。桌面和升级测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
+跨版本测试前，将上一正式版的程序 ZIP 校验后解压至 `release/1.8.0/`，目录中应包含 `ZhiYeReader-win32-x64/ZhiYeReader.exe`。桌面和升级测试使用临时书库。模拟书源用于可重复验证分页、下载失败、换源、追更和断网续读。真实书源测试单独运行，需联网，仅输出作品信息和解析统计。
 
 ```powershell
 node --use-env-proxy tests/live-source.cjs

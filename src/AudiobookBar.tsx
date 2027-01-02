@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Clock, Maximize2, Minimize2, Pause, Play, Settings2, SkipBack, SkipForward, Square, Volume2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Clock, Maximize2, Minimize2, Pause, Play, RotateCcw, RotateCw, Settings2, SkipBack, SkipForward, Square, Volume2 } from 'lucide-react';
 import { api, defaultTtsSettings, errorText, type TtsCustomFormat, type TtsEngine, type TtsSettings, type TtsVoice } from './types';
 
 export type SleepOption = 'off' | '15' | '30' | '60' | 'chapter';
+export type CachedTimelineRange = { start: number; end: number };
 
 const SPEED_STEPS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const SLEEP_CYCLE: SleepOption[] = ['off', '15', '30', '60', 'chapter'];
@@ -48,8 +49,12 @@ const CUSTOM_TTS_PRESETS: { name: string; patch: Partial<TtsSettings> }[] = [
 
 export function formatCountdown(seconds: number) {
   const safe = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(safe / 60);
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
   const secs = safe % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
@@ -58,6 +63,12 @@ type BarProps = {
   loading: boolean;
   paragraph: number | null;
   totalParagraphs: number;
+  currentTime: number;
+  totalDuration: number;
+  cachedRanges?: CachedTimelineRange[];
+  cachedCount?: number;
+  totalSegments?: number;
+  resolveTimeParagraph?: (seconds: number) => number | null;
   canPrev?: boolean;
   canNext?: boolean;
   note: string;
@@ -70,6 +81,8 @@ type BarProps = {
   onTogglePause: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onSeek: (seconds: number) => void;
+  onSkipBy: (deltaSeconds: number) => void;
   onChangeRate: (rate: number) => void;
   onCycleSleep: () => void;
   onToggleSettings: () => void;
@@ -77,10 +90,16 @@ type BarProps = {
 };
 
 export function AudiobookBar({
-  paused, loading, paragraph, totalParagraphs, canPrev, canNext, note, rate,
+  paused, loading, paragraph, totalParagraphs, currentTime, totalDuration,
+  cachedRanges = [], cachedCount = 0, totalSegments = 0, resolveTimeParagraph,
+  canPrev, canNext, note, rate,
   sleepOption, sleepRemaining, settingsOpen, compact = false, onToggleCompact,
-  onTogglePause, onPrev, onNext, onChangeRate, onCycleSleep, onToggleSettings, onStop
+  onTogglePause, onPrev, onNext, onSeek, onSkipBy, onChangeRate, onCycleSleep, onToggleSettings, onStop
 }: BarProps) {
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
+
   const prevEnabled = canPrev ?? (paragraph !== null && paragraph > 0);
   const nextEnabled = canNext ?? (paragraph !== null && paragraph + 1 < totalParagraphs);
   const nextSpeed = () => {
@@ -93,13 +112,35 @@ export function AudiobookBar({
       ? '本章完'
       : formatCountdown(sleepRemaining);
 
+  const safeTotal = Math.max(0.1, totalDuration);
+  const displayTime = Math.max(0, Math.min(totalDuration, scrubTime ?? currentTime));
+  const playedPct = totalDuration > 0 ? Math.max(0, Math.min(100, (displayTime / safeTotal) * 100)) : 0;
+  const scrubParagraph = scrubTime !== null ? resolveTimeParagraph?.(scrubTime) ?? null : null;
+
+  const commitScrub = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    const target = scrubValueRef.current;
+    scrubValueRef.current = null;
+    setScrubTime(null);
+    if (target !== null) onSeek(target);
+  };
+
   if (compact) {
     return <div className="audiobook-bar compact" role="region" aria-label="听书控制栏">
       <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
         {paused ? <Play size={15}/> : <Pause size={15}/>}
       </button>
       <span className="audiobook-compact-label" role="status">
-        {loading ? '合成中…' : paused ? '已暂停' : paragraph !== null && totalParagraphs > 0 ? `${paragraph + 1}/${totalParagraphs}` : '听书中'}
+        {loading
+          ? '合成中…'
+          : totalDuration > 0
+            ? `${formatCountdown(displayTime)} / ${formatCountdown(totalDuration)}`
+            : paused
+              ? '已暂停'
+              : paragraph !== null && totalParagraphs > 0
+                ? `${paragraph + 1}/${totalParagraphs}`
+                : '听书中'}
       </span>
       <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
       {onToggleCompact && <button className="icon" type="button" aria-label="展开听书控制栏" title="展开听书控制栏" onClick={onToggleCompact}><Maximize2 size={14}/></button>}
@@ -108,28 +149,108 @@ export function AudiobookBar({
   }
 
   return <div className="audiobook-bar" role="region" aria-label="听书控制栏">
-    <div className="audiobook-controls">
-      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={17}/></button>
-      <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
-        {paused ? <Play size={16}/> : <Pause size={16}/>}
-      </button>
-      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={17}/></button>
+    <div className="audiobook-timeline">
+      <span className="audiobook-time" aria-label="已朗读时间">{formatCountdown(displayTime)}</span>
+      <div className="audiobook-progress-wrap">
+        {scrubTime !== null && <div className="audiobook-scrub-tip" role="status"
+          style={{ '--scrub-pct': `${Math.max(8, Math.min(92, playedPct))}%` } as CSSProperties}>
+          <b>{formatCountdown(scrubTime)}</b>
+          {scrubParagraph !== null && <small>第 {scrubParagraph + 1} 段</small>}
+        </div>}
+        <div className="audiobook-track" aria-hidden="true">
+          {cachedRanges.map((range, idx) => <span key={idx} className="audiobook-buffered"
+            style={{ left: `${range.start}%`, width: `${Math.max(0.5, range.end - range.start)}%` }}/>)}
+          <span className="audiobook-played" style={{ width: `${playedPct}%` }}/>
+        </div>
+        <input
+          type="range"
+          className="audiobook-range"
+          aria-label="本章朗读进度"
+          min={0}
+          max={Math.max(0.5, Number(totalDuration.toFixed(2)))}
+          step={0.01}
+          value={Number(displayTime.toFixed(2))}
+          disabled={totalDuration <= 0}
+          onPointerDown={() => {
+            draggingRef.current = true;
+            scrubValueRef.current = currentTime;
+            setScrubTime(currentTime);
+          }}
+          onChange={event => {
+            const next = Number(event.target.value);
+            if (draggingRef.current) {
+              scrubValueRef.current = next;
+              setScrubTime(next);
+            } else {
+              setScrubTime(null);
+              scrubValueRef.current = null;
+              if (Math.abs(next - currentTime) >= 0.02) onSeek(next);
+            }
+          }}
+          onPointerUp={commitScrub}
+          onPointerCancel={() => {
+            draggingRef.current = false;
+            scrubValueRef.current = null;
+            setScrubTime(null);
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && draggingRef.current) {
+              event.preventDefault();
+              draggingRef.current = false;
+              scrubValueRef.current = null;
+              setScrubTime(null);
+              return;
+            }
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              onSeek(Math.max(0, currentTime - 5));
+            } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              onSeek(Math.min(totalDuration, currentTime + 5));
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              onSeek(0);
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              onSeek(totalDuration);
+            }
+          }}
+          onBlur={commitScrub}
+        />
+      </div>
+      <span className="audiobook-time" aria-label="本章预计总时长">{formatCountdown(totalDuration)}</span>
     </div>
-    <div className="audiobook-status">
-      <strong role="status">{loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}</strong>
-      <small>
-        {paragraph !== null && totalParagraphs > 0 ? `第 ${paragraph + 1} / ${totalParagraphs} 段` : ''}
-        {note ? ` · ${note}` : ''}
-      </small>
-    </div>
-    <div className="audiobook-actions">
-      <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
-      <button className="secondary audiobook-chip" type="button" aria-label="定时关闭" title="点击切换定时关闭" aria-pressed={sleepOption !== 'off'} onClick={onCycleSleep}>
-        <Clock size={14}/>{sleepLabel}
-      </button>
-      <button className="icon" type="button" aria-label="听书设置" title="听书设置" aria-pressed={settingsOpen} onClick={onToggleSettings}><Settings2 size={17}/></button>
-      {onToggleCompact && <button className="icon" type="button" aria-label="收起听书控制栏" title="收起为胶囊" onClick={onToggleCompact}><Minimize2 size={15}/></button>}
-      <button className="icon" type="button" aria-label="结束听书" title="停止并关闭听书" onClick={onStop}><Square size={15}/></button>
+    <div className="audiobook-main-row">
+      <div className="audiobook-controls">
+        <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={16}/></button>
+        <button className="icon audiobook-skip-btn" type="button" aria-label="后退 15 秒" title="后退 15 秒" disabled={totalDuration <= 0} onClick={() => onSkipBy(-15)}>
+          <RotateCcw size={14}/><span>15</span>
+        </button>
+        <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
+          {paused ? <Play size={16}/> : <Pause size={16}/>}
+        </button>
+        <button className="icon audiobook-skip-btn" type="button" aria-label="前进 15 秒" title="前进 15 秒" disabled={totalDuration <= 0} onClick={() => onSkipBy(15)}>
+          <RotateCw size={14}/><span>15</span>
+        </button>
+        <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={16}/></button>
+      </div>
+      <div className="audiobook-status">
+        <strong role="status">{loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}</strong>
+        <small>
+          {paragraph !== null && totalParagraphs > 0 ? `第 ${paragraph + 1} / ${totalParagraphs} 段` : ''}
+          {note ? ` · ${note}` : ''}
+          {totalSegments > 0 && cachedCount > 0 ? ` · 已缓存 ${cachedCount}/${totalSegments}` : ''}
+        </small>
+      </div>
+      <div className="audiobook-actions">
+        <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
+        <button className="secondary audiobook-chip" type="button" aria-label="定时关闭" title="点击切换定时关闭" aria-pressed={sleepOption !== 'off'} onClick={onCycleSleep}>
+          <Clock size={14}/>{sleepLabel}
+        </button>
+        <button className="icon" type="button" aria-label="听书设置" title="听书设置" aria-pressed={settingsOpen} onClick={onToggleSettings}><Settings2 size={17}/></button>
+        {onToggleCompact && <button className="icon" type="button" aria-label="收起听书控制栏" title="收起为胶囊" onClick={onToggleCompact}><Minimize2 size={15}/></button>}
+        <button className="icon" type="button" aria-label="结束听书" title="停止并关闭听书" onClick={onStop}><Square size={15}/></button>
+      </div>
     </div>
   </div>;
 }
@@ -141,6 +262,8 @@ type MiniBarProps = {
   loading: boolean;
   paragraph: number | null;
   totalParagraphs: number;
+  currentTime: number;
+  totalDuration: number;
   canPrev?: boolean;
   canNext?: boolean;
   rate: number;
@@ -149,6 +272,7 @@ type MiniBarProps = {
   onTogglePause: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onSeek: (seconds: number) => void;
   onChangeRate: (rate: number) => void;
   onCycleSleep: () => void;
   onReturn: () => void;
@@ -156,10 +280,14 @@ type MiniBarProps = {
 };
 
 export function MiniAudiobookBar({
-  bookTitle, chapterTitle, paused, loading, paragraph, totalParagraphs, canPrev, canNext,
+  bookTitle, chapterTitle, paused, loading, paragraph, totalParagraphs, currentTime, totalDuration, canPrev, canNext,
   rate, sleepOption, sleepRemaining,
-  onTogglePause, onPrev, onNext, onChangeRate, onCycleSleep, onReturn, onStop
+  onTogglePause, onPrev, onNext, onSeek, onChangeRate, onCycleSleep, onReturn, onStop
 }: MiniBarProps) {
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
+
   const prevEnabled = canPrev ?? (paragraph !== null && paragraph > 0);
   const nextEnabled = canNext ?? (paragraph !== null && paragraph + 1 < totalParagraphs);
   const nextSpeed = () => {
@@ -171,31 +299,97 @@ export function MiniAudiobookBar({
     : sleepOption === 'chapter'
       ? '本章完'
       : formatCountdown(sleepRemaining);
+  const safeTotal = Math.max(0.1, totalDuration);
+  const displayTime = Math.max(0, Math.min(totalDuration, scrubTime ?? currentTime));
+  const pct = totalDuration > 0 ? Math.max(0, Math.min(100, (displayTime / safeTotal) * 100)) : 0;
+
+  const commitScrub = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    const target = scrubValueRef.current;
+    scrubValueRef.current = null;
+    setScrubTime(null);
+    if (target !== null) onSeek(target);
+  };
 
   return <div className="mini-audiobook-bar" role="region" aria-label="后台听书播放条">
-    <div className="mini-audiobook-controls">
-      <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={15}/></button>
-      <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
-        {paused ? <Play size={15}/> : <Pause size={15}/>}
+    <div className="mini-audiobook-main">
+      <div className="mini-audiobook-controls">
+        <button className="icon" type="button" aria-label="上一段" title="上一段" disabled={!prevEnabled} onClick={onPrev}><SkipBack size={15}/></button>
+        <button className="primary audiobook-play" type="button" aria-label={paused ? '继续听书' : '暂停听书'} title={paused ? '继续听书' : '暂停听书'} onClick={onTogglePause}>
+          {paused ? <Play size={15}/> : <Pause size={15}/>}
+        </button>
+        <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={15}/></button>
+      </div>
+      <button type="button" className="mini-audiobook-info" title="回到阅读页" onClick={onReturn}>
+        <b>{bookTitle}</b>
+        <small>
+          {loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}
+          {chapterTitle ? ' · ' + chapterTitle : ''}
+          {totalDuration > 0 ? ` · ${formatCountdown(displayTime)} / ${formatCountdown(totalDuration)}` : ''}
+        </small>
       </button>
-      <button className="icon" type="button" aria-label="下一段" title="下一段" disabled={!nextEnabled} onClick={onNext}><SkipForward size={15}/></button>
+      <div className="mini-audiobook-actions">
+        <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
+        <button className="secondary audiobook-chip" type="button" aria-label="定时关闭" title="点击切换定时关闭" aria-pressed={sleepOption !== 'off'} onClick={onCycleSleep}>
+          <Clock size={13}/>{sleepLabel}
+        </button>
+        <button type="button" className="secondary" onClick={onReturn}>回到阅读</button>
+        <button type="button" className="icon" aria-label="结束后台听书" title="停止并关闭听书" onClick={onStop}><Square size={14}/></button>
+      </div>
     </div>
-    <button type="button" className="mini-audiobook-info" title="回到阅读页" onClick={onReturn}>
-      <b>{bookTitle}</b>
-      <small>
-        {loading ? '正在合成语音…' : paused ? '已暂停' : '正在听书'}
-        {chapterTitle ? ' · ' + chapterTitle : ''}
-        {paragraph !== null && totalParagraphs > 0 ? ` · 第 ${paragraph + 1}/${totalParagraphs} 段` : ''}
-      </small>
-    </button>
-    <div className="mini-audiobook-actions">
-      <button className="secondary audiobook-chip" type="button" aria-label="切换语速" title="点击切换语速" onClick={nextSpeed}>{rate.toFixed(2).replace(/\.00$/u, '.0')}x</button>
-      <button className="secondary audiobook-chip" type="button" aria-label="定时关闭" title="点击切换定时关闭" aria-pressed={sleepOption !== 'off'} onClick={onCycleSleep}>
-        <Clock size={13}/>{sleepLabel}
-      </button>
-      <button type="button" className="secondary" onClick={onReturn}>回到阅读</button>
-      <button type="button" className="icon" aria-label="结束后台听书" title="停止并关闭听书" onClick={onStop}><Square size={14}/></button>
-    </div>
+    {totalDuration > 0 && <div className="mini-audiobook-progress">
+      <div className="audiobook-track" aria-hidden="true">
+        <span className="audiobook-played" style={{ width: `${pct}%` }}/>
+      </div>
+      <input type="range" className="audiobook-range" aria-label="后台朗读进度" min={0} max={Math.max(0.5, Number(totalDuration.toFixed(2)))} step={0.01}
+        value={Number(displayTime.toFixed(2))}
+        onPointerDown={() => {
+          draggingRef.current = true;
+          scrubValueRef.current = currentTime;
+          setScrubTime(currentTime);
+        }}
+        onChange={event => {
+          const next = Number(event.target.value);
+          if (draggingRef.current) {
+            scrubValueRef.current = next;
+            setScrubTime(next);
+          } else {
+            setScrubTime(null);
+            scrubValueRef.current = null;
+            if (Math.abs(next - currentTime) >= 0.02) onSeek(next);
+          }
+        }}
+        onPointerUp={commitScrub}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          scrubValueRef.current = null;
+          setScrubTime(null);
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && draggingRef.current) {
+            event.preventDefault();
+            draggingRef.current = false;
+            scrubValueRef.current = null;
+            setScrubTime(null);
+            return;
+          }
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            onSeek(Math.max(0, currentTime - 5));
+          } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            onSeek(Math.min(totalDuration, currentTime + 5));
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            onSeek(0);
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            onSeek(totalDuration);
+          }
+        }}
+        onBlur={commitScrub}/>
+    </div>}
   </div>;
 }
 
